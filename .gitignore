@@ -45,6 +45,7 @@ secrets.*
 # build recipes and concise milestone docs remain trackable.
 *.log
 ci-results/
+/release-out/
 *-artifacts/**/*.json
 *-artifacts/**/*.png
 *-artifacts/**/*.ppm

@@ -75,7 +75,7 @@ def main():
     args.output.write_text(json.dumps(summary, indent=2) + "\n")
     if args.deduplicated:
         print("full matrix deduplicated; no regression commands were reclassified")
-        return 0
+        return 1 if failed else 0
     with zipfile.ZipFile(args.output.parent / "test-reports.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(args.evidence.rglob("*")):
             if path.is_file() and path.suffix.lower() in {".json", ".log", ".txt"}:

@@ -1,0 +1,81 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 5 * * 3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup toolchain install stable --profile minimal
+      - name: Cache advisory scanner
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ runner.os }}-cargo-audit-0.21.2
+      - name: Install audit and secret scanners
+        id: install
+        run: |
+          cargo install cargo-audit --version 0.21.2 --locked
+          go install github.com/zricethezav/gitleaks/v8@v8.24.3
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+      - name: Scan repository history for secrets
+        id: gitleaks
+        run: gitleaks git --log-opts='--all' --redact=100 --no-banner .
+      - name: Audit kernel dependencies
+        id: audit_kernel
+        run: cargo audit --file kernel/Cargo.lock
+      - name: Audit UEFI dependencies
+        id: audit_uefi
+        run: cargo audit --file uefi_loader/Cargo.lock
+      - name: Rust static checks
+        id: static
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 tools/ci/rustfmt_check.py
+          python3 -m unittest discover -s tools/ci -p 'test_*.py' -v
+          python3 -m compileall -q tools graphics-g0.2-artifacts milestone17-artifacts milestone18-artifacts milestone19.0-artifacts milestone19.1-artifacts milestone19.2-a1-artifacts
+          python3 tools/ci/validate_json.py
+      - name: Inventory unsafe Rust uses
+        if: always()
+        id: unsafe
+        run: python3 tools/ci/unsafe_inventory.py
+      - name: Write security summary
+        if: always()
+        env:
+          SUMMARY_NAME: Security
+          SUMMARY_PATH: ci-results/security/results.json
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          STEP_OUTCOMES: '{"install":"${{ steps.install.outcome }}","gitleaks_history":"${{ steps.gitleaks.outcome }}","kernel_dependency_audit":"${{ steps.audit_kernel.outcome }}","uefi_dependency_audit":"${{ steps.audit_uefi.outcome }}","static_checks":"${{ steps.static.outcome }}","unsafe_inventory":"${{ steps.unsafe.outcome }}"}'
+        run: python3 tools/ci/write_workflow_summary.py
+      - name: Upload security evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            ci-results/security/
+            ci-results/rustfmt/
+          if-no-files-found: warn
+          retention-days: 30

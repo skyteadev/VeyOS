@@ -1,0 +1,141 @@
+name: Full Regression
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: full-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deduplicate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.guard.outputs.should_run }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install GitHub CLI
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y gh
+      - name: Dedupe scheduled and manual runs for a recently tested commit
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/deduplicate_full_run.py
+      - name: Upload deduplication decision
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: full-regression-dedup-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ci-results/deduplication.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  suites:
+    needs: deduplicate
+    if: needs.deduplicate.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        suite:
+          - host
+          - m12-m16
+          - graphics-xhci
+          - graphics-gpu
+          - vdfs-m17
+          - vdfs-m18
+          - m19-bootstrap
+          - m19-kernel-scheduler
+          - m19-loader-host
+          - m19-loader-bios-smp
+          - m19-loader-uefi-gpu
+          - m19-kvm-optional
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Install host dependencies
+        run: bash tools/ci/install_ubuntu_deps.sh
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install nightly --profile minimal \
+            --component rust-src --component llvm-tools-preview --component rustfmt --component clippy
+          rustup toolchain install stable --profile minimal
+      - name: Cache Rust build outputs
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            kernel/target
+            uefi_loader/target
+          key: ${{ runner.os }}-full-${{ matrix.suite }}-${{ hashFiles('kernel/Cargo.lock', 'uefi_loader/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-full-${{ matrix.suite }}-
+      - name: Run suite (TCG baseline)
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/full_suite.py "${{ matrix.suite }}"
+      - name: Upload suite logs and structured evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: full-${{ matrix.suite }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ci-results/${{ matrix.suite }}/${{ github.run_id }}-attempt-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    if: always()
+    needs: [deduplicate, suites]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download all suite evidence
+        if: needs.deduplicate.outputs.should_run == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: full-*-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ci-results/downloaded
+          merge-multiple: true
+      - name: Download dedupe decision
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: full-regression-dedup-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ci-results/dedup
+      - name: Aggregate results without dropping failed attempts
+        env:
+          DEDUPLICATED: ${{ needs.deduplicate.outputs.should_run != 'true' }}
+          SUITES_RESULT: ${{ needs.suites.result }}
+          DEDUP_RESULT: ${{ needs.deduplicate.result }}
+        run: |
+          args=()
+          if [[ "$DEDUPLICATED" == "true" ]]; then args+=(--deduplicated); fi
+          if [[ "$SUITES_RESULT" == "failure" || "$SUITES_RESULT" == "cancelled" ]]; then args+=(--upstream-failed); fi
+          if [[ "$DEDUP_RESULT" != "success" ]]; then args+=(--upstream-failed); fi
+          python3 tools/ci/aggregate_full_results.py --evidence ci-results/downloaded --output ci-results/aggregate/results.json "${args[@]}"
+      - name: Upload aggregate summary and complete test report archive
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: full-regression-summary-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            ci-results/aggregate/
+            ci-results/dedup/deduplication.json
+          if-no-files-found: warn
+          retention-days: 90

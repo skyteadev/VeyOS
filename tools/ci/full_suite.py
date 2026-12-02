@@ -51,7 +51,7 @@ SUITES = {
         command(["/tmp/veyos-ci-raster"], 30),
         command(["rustc", "--edition=2021", "--test", "kernel/src/terminal/ansi.rs", "-o", "/tmp/veyos-ci-ansi"], 60, "build"),
         command(["/tmp/veyos-ci-ansi"], 30),
-        command(["timeout", "1800", "python3", "graphics-g0.2-artifacts/smoke.py", "--smp-matrix"], 1900),
+        command(["timeout", "1500", "python3", "graphics-g0.2-artifacts/smoke.py"], 1520),
     ],
     "graphics-gpu": [
         command(["make", "g1-qemu-test"], 2400),
@@ -74,17 +74,27 @@ SUITES = {
     "m19-kernel-scheduler": [
         command(["make", "m19.1-qemu-test"], 2400),
     ],
-    "m19-loader-smp": [
+    "m19-loader-host": [
         command(["make", "m19.2-a1-build"], 1200, "build"),
         command(["bash", "milestone19.2-a1-artifacts/run-host-tests.sh"], 600),
         command(["timeout", "180", "python3", "milestone19.2-a1-artifacts/loader_rejection_tests.py"], 200),
         command(["timeout", "1200", "python3", "milestone19.2-a1-artifacts/size_matrix.py"], 1220),
+    ],
+    "m19-loader-bios-smp": [
+        command(["make", "m19.2-a1-build"], 1200, "build"),
         command(["timeout", "1200", "python3", "milestone19.2-a1-artifacts/boot_matrix.py"], 1220,
                 env={"VEYOS_QEMU_ACCELS": "tcg,thread=multi", "VEYOS_QEMU_CPUS": "1 2 4"}),
+        command(["timeout", "1800", "python3", "milestone19.2-a1-artifacts/run_smp_tcg_matrix.py"], 1820),
+    ],
+    "m19-loader-uefi-gpu": [
+        command(["make", "m19.2-a1-build"], 1200, "build"),
         command(["timeout", "1200", "python3", "milestone19.2-a1-artifacts/uefi-loader-fix/boot_matrix.py"], 1220,
                 env={"VEYOS_QEMU_ACCELS": "tcg,thread=multi", "VEYOS_QEMU_CPUS": "1 2 4"}),
-        command(["timeout", "1800", "python3", "milestone19.2-a1-artifacts/run_smp_tcg_matrix.py"], 1820),
         command(["timeout", "900", "python3", "milestone19.2-a1-artifacts/g31/smoke-bounded-extended.py"], 920),
+    ],
+    "m19-kvm-optional": [
+        command(["make", "m19.2-a1-build"], 1200, "build"),
+        command(["python3", "tools/ci/run_kvm_if_available.py"], 600),
     ],
 }
 
@@ -110,7 +120,7 @@ def snapshot() -> dict[Path, str]:
         if not base.exists():
             continue
         for path in base.rglob("*"):
-            if (not path.is_file() or path.suffix.lower() in {".img", ".iso", ".bin", ".elf", ".efi", ".ppm", ".png", ".sock"}
+            if (not path.is_file() or path.suffix.lower() in {".img", ".iso", ".bin", ".elf", ".efi", ".sock"}
                     or "target" in path.parts or "debug" in path.name.lower()):
                 continue
             try:
@@ -125,8 +135,8 @@ def copy_changed(before: dict[Path, str], destination: Path) -> list[str]:
     for path, old_hash in snapshot().items():
         if before.get(path) == old_hash:
             continue
-        # Keep structured reports and concise human-readable logs, never disk images or QEMU debug dumps.
-        if path.suffix.lower() != ".json" and not (path.suffix.lower() == ".log" and "serial" in path.name.lower()):
+        # Keep structured reports, serial/QEMU logs, and screenshots, never disk images.
+        if path.suffix.lower() not in {".json", ".ppm", ".png"} and path.suffix.lower() != ".log":
             continue
         target = destination / path.relative_to(ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)

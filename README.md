@@ -11,7 +11,7 @@
 
 ## Project status
 
-Current package metadata identifies the kernel as `0.1.0`. Development releases use the `VeyOS-<version>-<channel>-<build>` format and are published as GitHub pre-releases only after the full regression workflow succeeds.
+Current package metadata identifies the kernel as `0.1.0`. Development releases use VeyOS-<version>-<channel>-<build> identifiers and are published as GitHub pre-releases only after Full Regression, Fast CI, and Security succeed for the exact tested commit.
 
 Implemented and tested in bounded configurations include BIOS stage-1/stage-2 loading, a separate UEFI loader, x86_64 kernel entry, PMM/VMM/heap, GDT/TSS/IDT and legacy interrupt support, BIOS/UEFI shell boots, VDFS v1/v2 with a bounded metadata journal, VCL's implemented native/Linux syscall subset, CPU bootstrap and kernel-worker scheduling experiments, GOP/VGA console fallback, and QEMU VirtIO-GPU 2D/MSI-X paths. These are project-specific implementations, not claims of general hardware or ABI compatibility.
 
@@ -33,7 +33,7 @@ Boot paths: BIOS uses the repository's custom two-stage loader and raw BIOS imag
 
 ## Get a development build
 
-Pre-releases are available from [GitHub Releases](https://github.com/skyteadev/VeyOS/releases). Downloaded images are for disposable virtual machines. Verify `SHA256SUMS.txt` before use. Development images are not stable releases.
+Pre-releases are available from [GitHub Releases](https://github.com/skyteadev/VeyOS/releases). Downloaded images are for disposable virtual machines. Verify the release-ID-prefixed SHA256SUMS file attached to each release before use. Development images are not stable releases.
 
 ## Build and run
 

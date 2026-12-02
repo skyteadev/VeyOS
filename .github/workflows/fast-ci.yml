@@ -1,0 +1,128 @@
+name: Fast CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Install host dependencies
+        id: deps
+        run: bash tools/ci/install_ubuntu_deps.sh
+
+      - name: Install Rust toolchains
+        id: toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal \
+            --component rust-src --component llvm-tools-preview --component rustfmt --component clippy
+          rustup toolchain install stable --profile minimal
+
+      - name: Cache Rust build outputs
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            kernel/target
+            uefi_loader/target
+          key: ${{ runner.os }}-rust-${{ hashFiles('kernel/Cargo.lock', 'uefi_loader/Cargo.lock', 'kernel/rust-toolchain.toml', 'uefi_loader/rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-rust-
+
+      - name: Whitespace validation
+        id: whitespace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          base="$BASE_SHA"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then base="$(git rev-parse HEAD^)"; fi
+          git diff --check "$base" "$HEAD_SHA"
+
+      - name: Changed Rust formatting and full-tree baseline report
+        id: rustfmt
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 tools/ci/rustfmt_check.py
+
+      - name: Clippy kernel
+        id: clippy
+        run: cd kernel && cargo +nightly clippy --target x86_64-veyos.json --release
+
+      - name: Build BIOS and UEFI artifacts
+        id: build
+        run: make all iso drivers uefi
+
+      - name: Run host checks
+        id: host
+        run: |
+          python3 -m unittest discover -s tools/ci -p 'test_*.py' -v
+          make uefi-allocation-host-tests m19.2-a1-full-host-tests
+          python3 -m unittest tools/test_vdfs_check.py -v
+          rustc --edition=2021 --test kernel/src/terminal/scrollback.rs -o /tmp/veyos-scrollback && /tmp/veyos-scrollback
+          rustc --edition=2021 --test kernel/src/graphics/raster.rs -o /tmp/veyos-raster && /tmp/veyos-raster
+          rustc --edition=2021 --test kernel/src/terminal/ansi.rs -o /tmp/veyos-ansi && /tmp/veyos-ansi
+          rustc --edition=2021 --test kernel/src/graphics/virtio/protocol.rs -o /tmp/veyos-gpu-protocol && timeout 30 /tmp/veyos-gpu-protocol
+
+      - name: Validate repository JSON
+        id: json
+        run: python3 tools/ci/validate_json.py
+
+      - name: BIOS TCG smoke
+        id: bios_smoke
+        run: timeout 240 python3 graphics-g0.2-artifacts/smoke.py --case=bios-tcg-fallback
+
+      - name: UEFI TCG smoke
+        id: uefi_smoke
+        run: timeout 240 python3 graphics-g0.2-artifacts/smoke.py --case=uefi-tcg-fallback
+
+      - name: Write fast test summary
+        if: always()
+        env:
+          SUMMARY_NAME: Fast CI
+          SUMMARY_PATH: ci-results/fast/results.json
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          STEP_OUTCOMES: '{"dependencies":"${{ steps.deps.outcome }}","toolchain":"${{ steps.toolchain.outcome }}","whitespace":"${{ steps.whitespace.outcome }}","rustfmt_changed_files":"${{ steps.rustfmt.outcome }}","clippy":"${{ steps.clippy.outcome }}","bios_uefi_build":"${{ steps.build.outcome }}","host_tests":"${{ steps.host.outcome }}","json_validation":"${{ steps.json.outcome }}","bios_tcg_smoke":"${{ steps.bios_smoke.outcome }}","uefi_tcg_smoke":"${{ steps.uefi_smoke.outcome }}"}'
+        run: python3 tools/ci/write_workflow_summary.py
+
+      - name: Upload fast summary and formatting evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fast-ci-summary-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            ci-results/fast/
+            ci-results/rustfmt/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload smoke reports and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fast-ci-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            graphics-g0.2-artifacts/*result.json
+            graphics-g0.2-artifacts/smoke-results.json
+            graphics-g0.2-artifacts/*serial.log
+            graphics-g0.2-artifacts/*qemu.log
+            ci-results/rustfmt/
