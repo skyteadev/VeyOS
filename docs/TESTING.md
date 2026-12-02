@@ -44,6 +44,6 @@ The full hosted regression workflow runs independent suite shards and uploads ea
 
 ## Storage and hardware safety
 
-Persistence/crash tests create disposable files under milestone artifact directories. They must refuse to overwrite existing files and must not use physical block devices. SATA sentinel tests compare hashes; writable persistence uses a separate disposable image. Never run `make flash` as a test.
+Persistence/crash tests create disposable files under milestone artifact directories. The M16+ QEMU disk-format diagnostic additionally creates its exact `fw_cfg` capability token exclusively in that ignored artifact directory; it refuses to overwrite a token with unexpected contents. Test scripts must refuse to overwrite existing disk images and must not use physical block devices. SATA sentinel tests compare hashes; writable persistence uses a separate disposable image. Never run `make flash` as a test.
 
 HP 240 G8, VMware Workstation, USB-only keyboard input, non-QEMU devices, and real power-loss behavior are not claimed by QEMU results. See [hardware validation](HARDWARE_COMPATIBILITY.md).

@@ -16,6 +16,11 @@ FIXTURE = ROOT / "userland/compat_test/compat-test"
 ISO = OUT / "iso/veyos.iso"
 BIOS_IMAGE = ROOT / "build/veyos.img"
 
+import sys
+sys.path.insert(0, str(ROOT / "tools/ci"))
+from disposable_token import ensure as ensure_disposable_token
+ensure_disposable_token(TOKEN)
+
 if DISK.exists():
     raise SystemExit(f"refusing to overwrite existing diagnostic image: {DISK}")
 subprocess.run(["qemu-img", "create", "-f", "raw", str(DISK), "64M"], check=True)

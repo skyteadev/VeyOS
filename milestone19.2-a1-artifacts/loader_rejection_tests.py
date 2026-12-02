@@ -56,6 +56,7 @@ def run_case(name, image, expected):
             except subprocess.TimeoutExpired: proc.kill(); proc.wait(timeout=2)
 
 def main():
+    OUT.mkdir(parents=True, exist_ok=True)
     source = (MEDIA / "veyos-bios.img").read_bytes()
     rows = []
     # Valid stage2 metadata but disk shorter than declared kernel extent.

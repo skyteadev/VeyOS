@@ -24,6 +24,11 @@ BIOS = ROOT / "build/veyos.img"
 FIXTURE = ROOT / "userland/compat_test/compat-test"
 EXPECTED = b"M18 durable commit replay probe v1\n"
 
+import sys
+sys.path.insert(0, str(ROOT / "tools/ci"))
+from disposable_token import ensure as ensure_disposable_token
+ensure_disposable_token(TOKEN)
+
 if IMAGE.exists():
     raise SystemExit(f"refusing to overwrite existing disposable image: {IMAGE}")
 if not TOKEN.is_file() or not ISO.is_file() or not BIOS.is_file():

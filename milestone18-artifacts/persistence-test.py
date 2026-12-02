@@ -19,6 +19,11 @@ BIOS = ROOT / "build/veyos.img"
 OVMF = pathlib.Path("/usr/share/edk2/x64/OVMF.4m.fd")
 RUN_ID = os.environ.get("M18_RUN_ID", "")
 
+import sys
+sys.path.insert(0, str(ROOT / "tools/ci"))
+from disposable_token import ensure as ensure_disposable_token
+ensure_disposable_token(TOKEN)
+
 
 def run_path(stem, suffix):
     return f"{stem}-{RUN_ID}.{suffix}" if RUN_ID else f"{stem}.{suffix}"
