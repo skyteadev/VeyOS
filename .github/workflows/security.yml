@@ -35,7 +35,9 @@ jobs:
       - name: Install audit and secret scanners
         id: install
         run: |
-          cargo install cargo-audit --version 0.22.2 --locked
+          if ! cargo audit --version 2>/dev/null | grep -Fq '0.22.2'; then
+            cargo install cargo-audit --version 0.22.2 --locked --force
+          fi
           go install github.com/zricethezav/gitleaks/v8@v8.24.3
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - name: Scan repository history for secrets

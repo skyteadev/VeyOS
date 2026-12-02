@@ -6,33 +6,27 @@ sudo apt-get install --no-install-recommends -y \
   build-essential ca-certificates curl dosfstools git golang-go jq llvm make mtools nasm \
   ovmf python3 python3-pip qemu-system-x86 qemu-utils xorriso
 
-# Repository QEMU scripts use the Arch package's conventional OVMF path. On
-# Ubuntu, point that compatibility path at the packaged firmware only when the
-# current path is not already a readable regular file; never replace a file.
+TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OVMF="$(python3 "$TOOL_DIR/resolve_ovmf.py")"
 ovmf_compat=/usr/share/edk2/x64/OVMF.4m.fd
-if [[ -e "$ovmf_compat" ]]; then
-  if [[ ! -f "$ovmf_compat" || ! -r "$ovmf_compat" ]]; then
-    echo "OVMF compatibility path exists but is not a readable firmware file: $ovmf_compat" >&2
-    ls -ld "$ovmf_compat" >&2 || true
-    exit 1
-  fi
-else
-  candidate=""
-  for path in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd; do
-    if [[ -f "$path" && -r "$path" ]]; then candidate="$path"; break; fi
-  done
-  if [[ -z "$candidate" ]]; then
-    echo "OVMF firmware package did not install a supported firmware image" >&2
-    exit 1
-  fi
+if [[ ! -e "$ovmf_compat" && ! -L "$ovmf_compat" ]]; then
   sudo install -d /usr/share/edk2/x64
-  sudo ln -s "$candidate" "$ovmf_compat"
+  sudo ln -s "$OVMF" "$ovmf_compat"
 fi
-echo "QEMU UEFI firmware: $(readlink -f "$ovmf_compat") ($(stat -c '%s bytes' "$ovmf_compat"))"
+if [[ ! -f "$ovmf_compat" || ! -r "$ovmf_compat" ]]; then
+  echo "The repository's OVMF path is occupied by an invalid file; refusing to replace it: $ovmf_compat" >&2
+  ls -ld "$ovmf_compat" >&2 || true
+  exit 1
+fi
+OVMF="$ovmf_compat"
+export OVMF
+echo "QEMU UEFI firmware: $(readlink -f "$OVMF") ($(stat -c '%s bytes' "$OVMF"))"
+if [[ -n "${GITHUB_ENV:-}" ]]; then echo "OVMF=$OVMF" >> "$GITHUB_ENV"; fi
 
-# Validate that the installed QEMU can actually load this firmware. -S keeps
-# the guest stopped at reset; the process is terminated after a bounded probe.
-python3 - "$ovmf_compat" <<'PY'
+# The Ubuntu package exposes CODE and VARS separately. Resolve and validate a
+# combined image in a temporary path instead of trusting a similarly named
+# firmware stub or changing package-owned files.
+python3 - "$OVMF" <<'PY'
 import subprocess
 import sys
 

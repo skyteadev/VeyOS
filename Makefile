@@ -127,7 +127,7 @@ run-sata: $(OS_IMG) $(TEST_DISK)
 		-m 128M -monitor stdio
 
 # ---- Run ISO in QEMU with UEFI (OVMF) ----
-OVMF = /usr/share/edk2/x64/OVMF.4m.fd
+OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
 run-uefi: iso
 	@echo "[QEMU] Launching VeyOS ISO with UEFI (OVMF)..."
 	$(QEMU) \
