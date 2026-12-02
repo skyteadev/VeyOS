@@ -28,4 +28,16 @@ Keep `main` focused on source, concise milestone documents, tests, and necessary
 
 ## License and contributions
 
-The repository currently declares MIT in `LICENSE`. Contributions remain under the project's applicable existing license. No contributor agreement grants unrelated proprietary relicensing rights.
+VeyOS is distributed under GNU AGPL v3.0 only (`AGPL-3.0-only`); the complete text is in `LICENSE`. Third-party code and assets retain their own licenses and copyright notices.
+
+The existing source snapshot has one repository contributor identity, which is the current repository owner, and its MIT notice names CongMC. This supports changing the project license for the source owned by that contributor; it does not transfer rights in third-party components. Earlier copies distributed under MIT keep the permissions granted with those copies. See [LICENSING.md](docs/LICENSING.md).
+
+### Contributor licensing grant
+
+To preserve the option of future dual licensing, a contribution is accepted only when its author owns the submitted work or has permission to submit it and grants the VeyOS copyright holders a perpetual, worldwide, non-exclusive, irrevocable, royalty-free license to use, reproduce, modify, prepare derivative works, distribute, publicly perform and display the contribution, and to sublicense those rights under AGPL-3.0-only and other licenses chosen by the project. Contributors keep their copyright. This grant does not change third-party licenses or grant rights in code the contributor does not own.
+
+Until a pull request contains the explicit attestation below, maintainers must not merge it. The attestation and PR record are the project's lightweight contributor agreement; do not accept external contributions on the assumption that an AGPL header alone grants proprietary relicensing rights.
+
+> I certify that I have the right to submit this contribution and agree to the VeyOS contributor licensing grant in CONTRIBUTING.md, including the project's right to sublicense my contribution under AGPL-3.0-only and other licenses. I retain my copyright and have identified any third-party material and its license.
+
+Future proprietary distribution is permitted only for code where VeyOS holds the required copyright or explicit sublicensing rights. No such rights are implied for third-party components or contributions lacking this grant.

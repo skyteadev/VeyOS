@@ -15,3 +15,7 @@ Commands and results:
 ## Safety and limitations
 
 <!-- Unsafe invariants, memory/storage effects, and unverified hardware paths. -->
+
+## Contributor rights
+
+- [ ] I own this contribution or have permission to submit it, and I agree to the contributor licensing grant in CONTRIBUTING.md, including sublicensing under AGPL-3.0-only and other project-selected licenses. I have identified third-party material and preserved its license notices.

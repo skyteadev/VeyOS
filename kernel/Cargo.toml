@@ -2,6 +2,7 @@
 name = "veyos-kernel"
 version = "0.1.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 authors = ["CongMC"]
 description = "VeyOS - A bare-metal 64-bit OS kernel written in Rust"
 

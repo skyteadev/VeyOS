@@ -3,7 +3,7 @@
 ![Fast CI](https://github.com/skyteadev/VeyOS/actions/workflows/fast-ci.yml/badge.svg)
 ![Security](https://github.com/skyteadev/VeyOS/actions/workflows/security.yml/badge.svg)
 ![Latest development release](https://img.shields.io/github/v/release/skyteadev/VeyOS?include_prereleases&label=latest%20development%20release)
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)
 
 **VeyOS is an experimental x86_64 operating system built from scratch with Rust and Assembly.** It is a learning and systems-engineering project, not a production operating system. Its kernel boots through BIOS and UEFI paths and contains early memory management, interrupt handling, a scheduler, a VFS/VDFS storage stack, a device API, a compatibility layer, a text console and experimental graphics/device drivers.
 
@@ -55,4 +55,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), [the Code of Conduct](CODE_OF_CONDUCT.m
 
 ## License
 
-VeyOS is licensed under the MIT License; see [LICENSE](LICENSE).
+VeyOS is licensed under **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**; see [LICENSE](LICENSE) and [licensing history](docs/LICENSING.md). Third-party components keep their own licenses and notices. Previously distributed MIT-licensed snapshots retain the MIT permissions granted with those copies; this change applies to the VeyOS source distributed from this commit onward. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor licensing grant required for future submissions.

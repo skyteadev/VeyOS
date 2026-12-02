@@ -38,3 +38,10 @@ Git history is not available in this workspace snapshot, so use short imperative
 - `.gitignore` should ignore generated outputs by file/path while leaving required `.py`, `.sh`, `.rs`, and other test/build source files trackable, including scripts that currently live under `*-artifacts/` directories.
 - Eligible successful `main` CI runs may create immutable Dev pre-releases named `VeyOS-<version>-Dev-<build>` (for example `VeyOS-0.1.0-Dev-0001`). Release assets belong on GitHub Releases, not the source tree; generate notes from real commits, attach checksums/build metadata/acceptance evidence, and never overwrite a tag or release.
 - Do not change the kernel's internal version to number development releases. Hardware validation claims must distinguish QEMU from bare metal; QEMU USB enumeration does not prove HP 240 G8 or USB-only HID input.
+
+## License and contributor-rights policy
+
+- Project-owned VeyOS source is `AGPL-3.0-only`; keep the root `LICENSE`, Rust package metadata, README badge, and contributor documentation consistent.
+- Do not change third-party licensing or remove third-party copyright/license notices. Previously distributed MIT snapshots retain the permissions granted under their original MIT terms; see `docs/LICENSING.md`.
+- Before merging an external contribution, require the explicit contributor licensing attestation in `CONTRIBUTING.md`. This is needed to preserve potential future sublicensing/dual-licensing rights; it does not transfer contributor copyright.
+- Future proprietary licensing is allowed only for code VeyOS owns or for which it has an explicit sufficient relicensing grant. Never imply that AGPL-3.0-only alone grants proprietary relicensing rights.
