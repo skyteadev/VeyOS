@@ -238,7 +238,7 @@ m19.2-a1-host-tests:
 m19.2-a1-full-host-tests:
 	@timeout 600 bash milestone19.2-a1-artifacts/run-host-tests.sh
 
-m19.2-a1-build:
+m19.2-a1-build: userland
 	@cd kernel && CARGO_TARGET_DIR=/tmp/veyos-m19.2-a1-target cargo +nightly build --target x86_64-veyos.json --release
 	@cd uefi_loader && RUSTFLAGS="" cargo build -Z build-std=core --release
 	@python3 milestone19.2-a1-artifacts/build_media.py --kernel-elf /tmp/veyos-m19.2-a1-target/x86_64-veyos/release/veyos-kernel

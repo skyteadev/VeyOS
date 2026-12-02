@@ -22,7 +22,7 @@ def main() -> None:
         "commit": os.environ.get("GITHUB_SHA"),
         "branch": os.environ.get("GITHUB_REF_NAME"),
         "run_id": os.environ.get("GITHUB_RUN_ID"),
-        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "run_attempt": os.environ.get("VEYOS_RUN_ATTEMPT"),
         "run_url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}",
         "runner": "ubuntu-24.04",
         "counts": counts,

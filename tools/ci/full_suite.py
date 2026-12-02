@@ -193,7 +193,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("suite", choices=sorted(SUITES))
     args = parser.parse_args()
-    run_id = os.environ.get("GITHUB_RUN_ID") or datetime.now(timezone.utc).strftime("local-%Y%m%dT%H%M%S-%fZ")
+    run_id = os.environ.get("VEYOS_CI_RUN_KEY") or datetime.now(timezone.utc).strftime("local-%Y%m%dT%H%M%S-%fZ")
     suite_dir = RESULT_ROOT / args.suite / run_id
     suite_dir.mkdir(parents=True)
     started = time.monotonic()

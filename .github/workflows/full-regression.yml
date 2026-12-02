@@ -86,7 +86,7 @@ jobs:
           restore-keys: ${{ runner.os }}-full-${{ matrix.suite }}-
       - name: Run suite (TCG baseline)
         env:
-          GITHUB_RUN_ID: ${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          VEYOS_CI_RUN_KEY: ${{ github.run_id }}-attempt-${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci/full_suite.py "${{ matrix.suite }}"
       - name: Upload suite logs and structured evidence

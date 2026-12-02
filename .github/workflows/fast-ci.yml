@@ -64,7 +64,9 @@ jobs:
 
       - name: Clippy kernel
         id: clippy
-        run: cd kernel && cargo +nightly clippy --target x86_64-veyos.json --release
+        run: |
+          make userland
+          cd kernel && cargo +nightly clippy --target x86_64-veyos.json --release
 
       - name: Build BIOS and UEFI artifacts
         id: build
@@ -98,7 +100,7 @@ jobs:
         env:
           SUMMARY_NAME: Fast CI
           SUMMARY_PATH: ci-results/fast/results.json
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          VEYOS_RUN_ATTEMPT: ${{ github.run_attempt }}
           STEP_OUTCOMES: '{"dependencies":"${{ steps.deps.outcome }}","toolchain":"${{ steps.toolchain.outcome }}","whitespace":"${{ steps.whitespace.outcome }}","rustfmt_changed_files":"${{ steps.rustfmt.outcome }}","clippy":"${{ steps.clippy.outcome }}","bios_uefi_build":"${{ steps.build.outcome }}","host_tests":"${{ steps.host.outcome }}","json_validation":"${{ steps.json.outcome }}","bios_tcg_smoke":"${{ steps.bios_smoke.outcome }}","uefi_tcg_smoke":"${{ steps.uefi_smoke.outcome }}"}'
         run: python3 tools/ci/write_workflow_summary.py
 
