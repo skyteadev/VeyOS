@@ -1,0 +1,189 @@
+name: Development Release
+
+on:
+  workflow_run:
+    workflows: [Full Regression]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful Full Regression push run ID for main
+        required: true
+        type: string
+      channel:
+        description: Development prerelease channel (Stable is intentionally unavailable)
+        required: true
+        default: Dev
+        type: choice
+        options: [Dev, Nightly, Alpha, Beta, RC]
+      version:
+        description: Optional MAJOR.MINOR.PATCH override; defaults to kernel/Cargo.toml at tested commit
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-release-${{ github.event.workflow_run.id || inputs.source_run_id }}-${{ inputs.channel || 'Dev' }}
+  cancel-in-progress: false
+
+jobs:
+  validate-and-build:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source_sha: ${{ steps.release.outputs.source_sha }}
+      source_run_id: ${{ steps.release.outputs.source_run_id }}
+      source_run_attempt: ${{ steps.release.outputs.source_run_attempt }}
+      artifact_name: release-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository for release scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Install GitHub CLI and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gh
+          bash tools/ci/install_ubuntu_deps.sh
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src --component llvm-tools-preview
+          rustup toolchain install stable --profile minimal
+      - name: Cache Rust outputs
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            kernel/target
+            uefi_loader/target
+          key: ${{ runner.os }}-release-${{ hashFiles('kernel/Cargo.lock', 'uefi_loader/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-rust-
+      - name: Verify source run and required CI
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: python3 tools/ci/resolve_release_source.py
+      - name: Checkout the exact tested commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.release.outputs.source_sha }}
+          fetch-depth: 0
+      - name: Download full-regression evidence from the source run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: full-regression-summary-${{ steps.release.outputs.source_run_id }}-attempt-${{ steps.release.outputs.source_run_attempt }}
+          run-id: ${{ steps.release.outputs.source_run_id }}
+          # The artifact name also includes this immutable source attempt.
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: source-evidence
+      - name: Build BIOS and UEFI assets from tested source
+        run: make all iso drivers
+      - name: Package images, checksums, metadata and acceptance evidence
+        env:
+          RELEASE_ID: ${{ steps.release.outputs.identifier }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_CHANNEL: ${{ steps.release.outputs.channel }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_BUILD: ${{ steps.release.outputs.build }}
+          SOURCE_SHA: ${{ steps.release.outputs.source_sha }}
+          SOURCE_RUN_ID: ${{ steps.release.outputs.source_run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ steps.release.outputs.source_run_attempt }}
+          SOURCE_RUN_URL: ${{ steps.release.outputs.source_run_url }}
+          SOURCE_BRANCH: ${{ steps.release.outputs.source_branch }}
+          FAST_RUN_ID: ${{ steps.release.outputs.fast_run_id }}
+          SECURITY_RUN_ID: ${{ steps.release.outputs.security_run_id }}
+        run: python3 tools/ci/prepare_release.py
+      - name: Upload private release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: validate-and-build
+    if: needs.validate-and-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Download private release candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: release-out
+      - name: Verify checksums and confirm tag is unused
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          cd release-out
+          sums=$(find . -maxdepth 1 -name '*-SHA256SUMS.txt' -print -quit)
+          sha256sum --check "$sums"
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          import glob
+          m=json.load(open(glob.glob('*-manifest.json')[0]))
+          if not re.fullmatch(r'[0-9a-f]{40}', m['source_sha']): raise SystemExit('invalid source SHA')
+          p=subprocess.run(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/tags/{m['tag']}"],capture_output=True,text=True)
+          if p.returncode == 0: raise SystemExit(f"refusing to overwrite existing tag {m['tag']}")
+          if 'HTTP 404' not in p.stderr: raise SystemExit(f"GitHub tag lookup failed unexpectedly: {p.stderr}")
+          for name in m['files']:
+              if not os.path.isfile(name) or os.path.getsize(name) == 0: raise SystemExit(f'missing release asset: {name}')
+          PY
+      - name: Create draft, upload assets, then publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          cd release-out
+          manifest=$(find . -maxdepth 1 -name '*-manifest.json' -print -quit)
+          tag=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"])' "$manifest")
+          title=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["identifier"])' "$manifest")
+          sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha"])' "$manifest")
+          notes=$(find . -maxdepth 1 -name '*-release-notes.md' -print -quit)
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file "$notes" \
+            --target "$sha" --draft --prerelease --latest=false
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" ./*
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      - name: Verify tag points to the tested commit and release is a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          cd release-out
+          python3 - <<'PY'
+          import glob, json, os, subprocess
+          m=json.load(open(glob.glob('*-manifest.json')[0]))
+          ref=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/tags/{m['tag']}"],text=True))
+          obj=ref['object']
+          if obj['type']=='tag':
+              obj=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/tags/{obj['sha']}"],text=True))['object']
+          if obj['sha'] != m['source_sha']: raise SystemExit('release tag does not resolve to the tested source commit')
+          release=json.loads(subprocess.check_output(['gh','release','view',m['tag'],'--repo',os.environ['GITHUB_REPOSITORY'],'--json','assets,isPrerelease,isDraft'],text=True))
+          if not release['isPrerelease'] or release['isDraft']:
+              raise SystemExit('release is not a published prerelease')
+          expected=set(m['files'])
+          expected.add(m['identifier']+'-SHA256SUMS.txt')
+          attached={asset['name'] for asset in release['assets']}
+          if expected != attached: raise SystemExit(f'release assets differ: missing={sorted(expected-attached)}, extra={sorted(attached-expected)}')
+          releases=json.loads(subprocess.check_output(['gh','release','list','--repo',os.environ['GITHUB_REPOSITORY'],'--limit','100','--json','tagName,isLatest,isDraft,isPrerelease'],text=True))
+          current=next((row for row in releases if row['tagName']==m['tag']),None)
+          if current is None or current['isLatest'] or not current['isPrerelease'] or current['isDraft']:
+              raise SystemExit('release is missing, marked latest, draft, or not a prerelease')
+          print(json.dumps({'tag':m['tag'],'source_sha':obj['sha'],'assets':sorted(attached),'isLatest':current['isLatest'],'prerelease':current['isPrerelease'],'draft':current['isDraft']},indent=2))
+          PY
