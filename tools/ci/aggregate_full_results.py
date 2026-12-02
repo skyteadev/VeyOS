@@ -32,6 +32,7 @@ def main():
     coverage_counts = {"NOT VERIFIED": sum(row["status"] == "NOT VERIFIED" for row in coverage["tests"])}
     case_counts = {"PASS": 0, "FAIL": 0, "SKIP": 0}
     case_sources = []
+    failed_reports = []
     for path in sorted(args.evidence.rglob("*.json")):
         if path.name in {"ci-suite.json", "ci-results.json"}:
             continue
@@ -39,6 +40,8 @@ def main():
             data = json.loads(path.read_text())
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
+        if isinstance(data, dict) and str(data.get("status", "")).upper() == "FAIL":
+            failed_reports.append(str(path.relative_to(args.evidence)))
         items = data if isinstance(data, list) else data.get("cases", data.get("results", [])) if isinstance(data, dict) else []
         if not isinstance(items, list):
             continue
@@ -53,7 +56,12 @@ def main():
             for status, count in observed.items():
                 case_counts[status] += count
             case_sources.append({"report": str(path.relative_to(args.evidence)), "counts": observed})
-    failed = args.upstream_failed or command_counts["FAIL"] > 0
+    # Treat structured test failures as failures even if a legacy harness exits
+    # zero. Otherwise the release gate could publish a PASS while its evidence
+    # archive explicitly contains failed cases.
+    failed = (args.upstream_failed or command_counts["FAIL"] > 0
+              or suite_status["FAIL"] > 0 or case_counts["FAIL"] > 0
+              or bool(failed_reports))
     summary = {
         "schema_version": 1,
         "workflow": "Full Regression",
@@ -69,6 +77,7 @@ def main():
         },
         "suite_reports": [json.loads(path.read_text()) for path in suite_reports],
         "case_report_sources": case_sources,
+        "failed_structured_reports": failed_reports,
         "limitations": coverage["tests"],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

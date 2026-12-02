@@ -38,7 +38,12 @@ pub fn set_fallback_surface(layout: FramebufferLayout, mapped: *mut u32) {
 /// Copy a failed external display update into the previously activated GOP
 /// surface, converting RGB/BGR byte order. Returns false when no GOP fallback
 /// was available (the BIOS VGA text fallback remains independently active).
-pub fn present_to_fallback(
+///
+/// # Safety
+/// `source` must be readable for every pixel addressed by `source_layout` and
+/// `rect`. The registered fallback surface must remain mapped and writable for
+/// the destination pixels covered by `rect` for the duration of this call.
+pub unsafe fn present_to_fallback(
     source_layout: FramebufferLayout,
     source: *const u32,
     rect: PresentRect,
