@@ -5,6 +5,13 @@ build/
 *.iso
 *.o
 *.elf
+*.efi
+*.ppm
+*.sock
+*-debug.log
+*-stderr.log
+*-qemu.log
+/mdtest
 
 # Rust targets
 target/
@@ -24,3 +31,49 @@ Thumbs.db
 .aider*
 .claude/
 .codex
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.*
+
+# Generated evidence is retained locally and uploaded by GitHub Actions, not
+# committed to main. Regression scripts (.py/.sh), host test sources (.rs),
+# build recipes and concise milestone docs remain trackable.
+*.log
+ci-results/
+*-artifacts/**/*.json
+*-artifacts/**/*.png
+*-artifacts/**/*.ppm
+*-artifacts/**/*.sock
+*-artifacts/**/serial/
+*-artifacts/**/screenshots/
+*-artifacts/**/host/
+*-artifacts/**/host-tests/
+*-artifacts/**/media/
+*-artifacts/**/iso/
+*-artifacts/**/*.img
+*-artifacts/**/*.bin
+*-artifacts/**/*.elf
+*-artifacts/**/*.efi
+audit-artifacts/**/*.json
+audit-artifacts/**/*.png
+audit-artifacts/**/*.ppm
+audit-artifacts/**/iso/
+**/__pycache__/
+*.py[cod]
+*-artifacts/**/*.txt
+*-artifacts/**/*.diff
+*-artifacts/**/disposable-token
+*-artifacts/**/protocol-tests
+*-artifacts/**/vdfs-host-tests
+*-artifacts/**/*-tests
+*-artifacts/**/*-test
+userland/hello/hello
+userland/sched_test/sched-test
+userland/compat_test/compat-test
+userland/compat_test/compat-native
+userland/isolation_test/isolation-test

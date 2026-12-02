@@ -8,15 +8,15 @@ Prefer editing source files under `kernel/src/` and `uefi_loader/src/`. The dupl
 ## Build, Test, and Development Commands
 Use the top-level `Makefile` for normal development:
 
-- `make`: build the BIOS boot image at `build/amoonos.img`.
+- `make`: build the BIOS boot image at `build/veyos.img`.
 - `make run`: build and boot the image in QEMU.
 - `make debug`: run QEMU with a GDB stub on `:1234`.
-- `make iso`: build the UEFI ISO image for Ventoy or OVMF testing.
+- `make iso`: build the UEFI ISO image (`build/veyos.iso`) for Ventoy or OVMF testing.
 - `make clean`: remove generated artifacts.
 
 For focused work, build components directly:
 
-- `cd kernel && cargo build --target x86_64-amoonos.json --release`
+- `cd kernel && cargo build --target x86_64-veyos.json --release`
 - `cd uefi_loader && cargo build --release`
 
 ## Coding Style & Naming Conventions
@@ -29,3 +29,12 @@ There is no automated test suite yet. Treat `make`, `make run`, and `make iso` a
 
 ## Commit & Pull Request Guidelines
 Git history is not available in this workspace snapshot, so use short imperative commit messages such as `kernel: initialize heap before shell` or `uefi: validate ELF segments`. Keep commits scoped to one subsystem. Pull requests should summarize the boot path affected, list validation commands run, and include screenshots or serial logs for visible boot, shell, or framebuffer changes.
+
+## Repository branch and artifact policy
+
+- `main` is the official Dev development channel and default branch. Use `feat/*` for features, `fix/*` for bug fixes, and `milestone/*` for milestone development/evidence. `release/alpha`, `release/beta`, `release/rc`, and `stable` are future channels; do not create them before needed.
+- Keep `main` source-focused. Do not commit generated build outputs, ISO/disk images, binaries, raw benchmarks, serial logs, QEMU screenshots, or generated milestone artifact reports/directories. Keep concise milestone documentation, test scripts, and required source fixtures.
+- Preserve existing milestone evidence locally or on an existing dedicated milestone branch. Prefer GitHub Actions artifacts for newly generated logs, screenshots, benchmarks, and test reports. Never delete evidence or rewrite existing history without explicit authorization.
+- `.gitignore` should ignore generated outputs by file/path while leaving required `.py`, `.sh`, `.rs`, and other test/build source files trackable, including scripts that currently live under `*-artifacts/` directories.
+- Eligible successful `main` CI runs may create immutable Dev pre-releases named `VeyOS-<version>-Dev-<build>` (for example `VeyOS-0.1.0-Dev-0001`). Release assets belong on GitHub Releases, not the source tree; generate notes from real commits, attach checksums/build metadata/acceptance evidence, and never overwrite a tag or release.
+- Do not change the kernel's internal version to number development releases. Hardware validation claims must distinguish QEMU from bare metal; QEMU USB enumeration does not prove HP 240 G8 or USB-only HID input.

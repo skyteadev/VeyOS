@@ -1,44 +1,32 @@
-; ============================================================================
-; AMoonOS - Long Mode Trampoline (32-bit Protected Mode → 64-bit Long Mode)
-; ============================================================================
-; Bootloader jumps to 0x10000 in 32-bit protected mode.
-; This stub builds PAE page tables, enables Long Mode, then calls _start.
-;
-; Page table layout (PAE, 2MB pages, identity maps 0–1GB):
-;   PML4  @ 0x70000  (1 active entry: PML4[0] → PDPT)
-;   PDPT  @ 0x71000  (1 active entry: PDPT[0] → PD)
-;   PD    @ 0x72000  (512 entries, 2MB each → covers 0x00000000–0x3FFFFFFF)
-; ============================================================================
-
 [BITS 32]
 
 extern _start
+extern __bss_start
+extern __bss_end
 
 section .text._long_mode_entry
 
 global long_mode_entry
 long_mode_entry:
     cli
+    cld
 
-    ; ---- 1. Zero out page table region: 0x70000–0x72FFF (3 × 4KB) ----
-    mov  edi, 0x70000
+    ; Zero out early page table region: 0x1000–0x3FFF (3 × 4KB)
+    mov  edi, 0x1000
     xor  eax, eax
-    mov  ecx, (3 * 4096) / 4        ; 3072 dwords
+    mov  ecx, (3 * 4096) / 4
     rep  stosd
 
-    ; ---- 2. PML4[0] → PDPT @ 0x71000  (Present | Writable) ----
-    mov  dword [0x70000], 0x71003
-    mov  dword [0x70004], 0
+    ; PML4[0] → PDPT @ 0x2000 (Present | Writable)
+    mov  dword [0x1000], 0x2003
+    mov  dword [0x1004], 0
 
-    ; ---- 3. PDPT[0] → PD @ 0x72000  (Present | Writable) ----
-    mov  dword [0x71000], 0x72003
-    mov  dword [0x71004], 0
+    ; PDPT[0] → PD @ 0x3000 (Present | Writable)
+    mov  dword [0x2000], 0x3003
+    mov  dword [0x2004], 0
 
-    ; ---- 4. Fill PD: 512 × 2MB identity-map entries ----
-    ; Entry = phys_addr | 0x83  (PS=1 2MB page, RW=1, P=1)
-    ; 512 × 2MB = 1GB  →  covers 0x00000000–0x3FFFFFFF
-    ; add 0x200000 each iteration — never touches flag bits 0-7
-    mov  edi, 0x72000
+    ; Identity-map 0–1GB with 512 × 2MB pages (PS=1, RW=1, P=1)
+    mov  edi, 0x3000
     mov  eax, 0x83
     mov  ecx, 512
 .pd_fill:
@@ -48,38 +36,35 @@ long_mode_entry:
     add  edi, 8
     loop .pd_fill
 
-    ; ---- 5. Load 64-bit GDT ----
+    ; Load 64-bit GDT
     lgdt [gdt64_ptr]
 
-    ; ---- 6. Enable PAE in CR4 (bit 5) ----
+    ; Enable PAE (CR4 bit 5)
     mov  eax, cr4
     or   eax, (1 << 5)
     mov  cr4, eax
 
-    ; ---- 7. Load PML4 address into CR3 ----
-    mov  eax, 0x70000
+    ; Load PML4 into CR3
+    mov  eax, 0x1000
     mov  cr3, eax
 
-    ; ---- 8. Enable EFER.LME (MSR 0xC0000080, bit 8) ----
+    ; Enable Long Mode and SYSCALL/SYSRET (SCE) in EFER (MSR 0xC0000080 bit 8 & bit 0)
     mov  ecx, 0xC0000080
     rdmsr
-    or   eax, (1 << 8)
+    or   eax, (1 << 8) | 1
     wrmsr
 
-    ; ---- 9. Enable paging CR0.PG (bit 31) → activates Long Mode ----
+    ; Enable paging (CR0 bit 31) to activate Long Mode
     mov  eax, cr0
     or   eax, (1 << 31)
     mov  cr0, eax
 
-    ; ---- 10. Far jump → loads CS = 0x08 (code64), enters 64-bit mode ----
+    ; Far return to reload CS = 0x08 and enter 64-bit mode
     push dword 0x08
     mov  eax, long_mode_64
     push eax
-    retf                            ; pops EIP = eax, CS = 0x08
+    retf
 
-; ============================================================================
-; Embedded GDT64
-; ============================================================================
 align 8
 gdt64:
     dq  0x0000000000000000          ; 0x00: null descriptor
@@ -97,9 +82,25 @@ gdt64_ptr:
     dw  gdt64_end - gdt64 - 1      ; limit
     dd  gdt64                       ; 32-bit base (kernel is in low 4GB)
 
-; ============================================================================
-; 64-bit entry — jumped to from far jump above
-; ============================================================================
+; Embedded BootInfo structure for BIOS boot path (88 bytes, #[repr(C)])
+align 8
+bios_boot_info:
+    dq 0x0500                       ; memory_map pointer (E820 entries at 0x0500)
+    dq 0                            ; memory_map_count (populated from 0x04FC)
+    ; FramebufferInfo:
+    dq 0                            ; framebuffer base = 0 (signals BIOS VGA text mode)
+    dd 0                            ; width = 0
+    dd 0                            ; height = 0
+    dd 0                            ; stride = 0
+    dd 0                            ; pixel_format = 0
+    dq 0                            ; framebuffer size = 0 (no linear framebuffer)
+    ; BootDriverInfo:
+    dq 0                            ; boot_driver base = 0
+    dq 0                            ; boot_driver length = 0
+    dq 0                            ; rsdp_address = 0 (BIOS discovery scans firmware regions)
+    dq 0x01FF0000                   ; kernel_stack_base
+    dq 0x02000000                   ; kernel_stack_top
+
 [BITS 64]
 long_mode_64:
     mov  ax, 0x10
@@ -108,8 +109,25 @@ long_mode_64:
     mov  fs, ax
     mov  gs, ax
     mov  ss, ax
-    mov  rsp, 0x90000
+    ; Keep the live bootstrap stack above the BIOS 16 MiB load window.
+    mov  rsp, 0x02000000
     xor  rbp, rbp
+    cld
+
+    ; Zero out .bss section before calling Rust kernel entry
+    mov  rdi, __bss_start
+    mov  rcx, __bss_end
+    sub  rcx, rdi
+    xor  eax, eax
+    rep  stosb
+
+    ; Read E820 entry count stored at physical 0x04FC by boot.asm
+    movzx eax, word [0x04FC]
+    mov  [bios_boot_info + 8], rax
+
+    ; Set up 1st parameter (RDI) for System V AMD64 ABI: &'static BootInfo
+    lea  rdi, [bios_boot_info]
+
     call _start
 .halt:
     cli

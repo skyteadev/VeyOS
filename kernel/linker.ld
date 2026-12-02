@@ -1,13 +1,9 @@
-/* ============================================================================
- * AMoonOS Kernel Linker Script
- * Bootloader jumps to 0x10000 -> trampoline (32-bit) -> 64-bit Rust _start
- * ============================================================================ */
-
 ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x10000;
+    /* BIOS stage 2 loads the flat image above the conventional-memory hole. */
+    . = 0x00100000;
 
     /* Trampoline MUST be first: 32-bit PM -> 64-bit Long Mode transition */
     .text._long_mode_entry ALIGN(16) :
@@ -21,17 +17,18 @@ SECTIONS
         *(.text .text.*)
     }
 
-    .rodata ALIGN(8) :
+    .rodata ALIGN(16) :
     {
         *(.rodata .rodata.*)
     }
 
-    .data ALIGN(8) :
+    /* Keep cacheline-aligned per-CPU atomics correctly aligned at link time. */
+    .data ALIGN(64) :
     {
         *(.data .data.*)
     }
 
-    .bss ALIGN(8) :
+    .bss ALIGN(4096) :
     {
         __bss_start = .;
         *(.bss .bss.*)
@@ -40,6 +37,9 @@ SECTIONS
     }
 
     __kernel_end = .;
+
+    ASSERT(__kernel_end < 0x01FF0000, "kernel image/BSS overlaps the bootstrap stack")
+    ASSERT(__kernel_end < 0x40000000, "kernel image/BSS exceeds bootstrap identity map")
 
     /DISCARD/ :
     {

@@ -1,20 +1,10 @@
-// ============================================================================
-// AMoonOS - xHCI USB Controller Bring-up
-// ============================================================================
-// Stage 1 only: map controller MMIO and read capability/runtime basics. This
-// proves the kernel can touch xHCI registers before we build command/event rings.
-// ============================================================================
-
 use super::pci::XhciController;
 use core::sync::atomic::{compiler_fence, Ordering};
-
-const PDPT: u64 = 0x71000;
-const XHCI_PD: u64 = 0x78000;
 
 const CMD_RING_TRBS: usize = 256;
 const EVENT_RING_TRBS: usize = 256;
 const EP_RING_TRBS: usize = 64;
-const MAX_SCRATCHPADS: usize = 16;
+const MAX_SCRATCHPADS: usize = 4;
 pub const MAX_DEBUG_PORTS: usize = 32;
 
 const USBCMD_RUN: u32 = 1 << 0;
@@ -26,7 +16,8 @@ const PORTSC_CCS: u32 = 1 << 0;
 const PORTSC_PED: u32 = 1 << 1;
 const PORTSC_PR: u32 = 1 << 4;
 const PORTSC_PP: u32 = 1 << 9;
-const PORTSC_CHANGE_BITS: u32 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23);
+const PORTSC_CHANGE_BITS: u32 =
+    (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23);
 const PORTSC_RW_PRESERVE: u32 = PORTSC_PP;
 
 const TRB_TYPE_NORMAL: u32 = 1;
@@ -77,12 +68,20 @@ struct ScratchpadPages {
     bytes: [u8; 4096 * MAX_SCRATCHPADS],
 }
 
-static mut COMMAND_RING: TrbRing = TrbRing { trbs: [[0; 4]; CMD_RING_TRBS] };
-static mut EVENT_RING: EventRing = EventRing { trbs: [[0; 4]; EVENT_RING_TRBS] };
+static mut COMMAND_RING: TrbRing = TrbRing {
+    trbs: [[0; 4]; CMD_RING_TRBS],
+};
+static mut EVENT_RING: EventRing = EventRing {
+    trbs: [[0; 4]; EVENT_RING_TRBS],
+};
 static mut DCBAA: Dcbaa = Dcbaa { entries: [0; 256] };
-static mut ERST: Erst = Erst { entries: [[0; 4]; 1] };
+static mut ERST: Erst = Erst {
+    entries: [[0; 4]; 1],
+};
 static mut SCRATCHPAD_POINTERS: [u64; MAX_SCRATCHPADS] = [0; MAX_SCRATCHPADS];
-static mut SCRATCHPAD_PAGES: ScratchpadPages = ScratchpadPages { bytes: [0; 4096 * MAX_SCRATCHPADS] };
+static mut SCRATCHPAD_PAGES: ScratchpadPages = ScratchpadPages {
+    bytes: [0; 4096 * MAX_SCRATCHPADS],
+};
 static mut BASIC_STARTED: bool = false;
 static mut CMD_ENQUEUE: usize = 0;
 static mut CMD_CYCLE: u32 = 1;
@@ -102,8 +101,12 @@ struct EpRing {
 
 static mut INPUT_CONTEXT: ContextStore = ContextStore { bytes: [0; 4096] };
 static mut DEVICE_CONTEXT: ContextStore = ContextStore { bytes: [0; 4096] };
-static mut CONTROL_RING: EpRing = EpRing { trbs: [[0; 4]; EP_RING_TRBS] };
-static mut INTERRUPT_RING: EpRing = EpRing { trbs: [[0; 4]; EP_RING_TRBS] };
+static mut CONTROL_RING: EpRing = EpRing {
+    trbs: [[0; 4]; EP_RING_TRBS],
+};
+static mut INTERRUPT_RING: EpRing = EpRing {
+    trbs: [[0; 4]; EP_RING_TRBS],
+};
 static mut CONTROL_DATA: [u8; 256] = [0; 256];
 static mut KEYBOARD_REPORT: [u8; 8] = [0; 8];
 static mut KBD_SLOT: u8 = 0;
@@ -168,9 +171,7 @@ pub fn inspect(controller: XhciController) -> Option<XhciInfo> {
     }
 
     unsafe {
-        map_mmio_1gb(controller.mmio_base);
-
-        let base = controller.mmio_base as *const u8;
+        let base = map_mmio_1gb(controller.mmio_base);
         let cap_length = read8(base, 0x00);
         let hci_version = read16(base, 0x02);
         let hcsparams1 = read32(base, 0x04);
@@ -179,21 +180,16 @@ pub fn inspect(controller: XhciController) -> Option<XhciInfo> {
         let max_interrupts = ((hcsparams1 >> 8) & 0x7FF) as u16;
         let max_ports = ((hcsparams1 >> 24) & 0xFF) as u8;
         let scratchpads = ((((hcsparams2 >> 27) & 0x1F) << 5) | ((hcsparams2 >> 21) & 0x1F)) as u8;
-        let hccparams1 = read32(base, 0x10);
-
         if cap_length == 0 || max_ports == 0 {
             return None;
         }
 
         let op = base.add(cap_length as usize);
         let page_size = read32(op, 0x08);
-        let ownership_handoff = bios_os_handoff(base, hccparams1);
-        let basic_started = basic_bringup(base, op, max_slots, scratchpads);
-
-        power_ports(op as *mut u8, max_ports);
-        wait_for_ports_to_settle();
-        let reset_ports = reset_connected_ports(op as *mut u8, max_ports);
-        wait_for_ports_to_settle();
+        // This path is intentionally observational. VDBA owns controller
+        // initialization and device enumeration; bringing up the legacy
+        // controller here would reset it a second time and invalidate slots,
+        // rings, or a keyboard already selected by VDBA.
         let (connected_ports, enabled_ports, powered_ports, portsc_raw) = scan_ports(op, max_ports);
 
         Some(XhciInfo {
@@ -207,11 +203,11 @@ pub fn inspect(controller: XhciController) -> Option<XhciInfo> {
             connected_ports,
             enabled_ports,
             powered_ports,
-            reset_ports,
+            reset_ports: 0,
             portsc_raw,
             scratchpads,
-            basic_started,
-            ownership_handoff,
+            basic_started: false,
+            ownership_handoff: false,
         })
     }
 }
@@ -222,9 +218,8 @@ pub fn reset_port(controller: XhciController, port_number: u8) -> Option<XhciInf
     }
 
     unsafe {
-        map_mmio_1gb(controller.mmio_base);
+        let base = map_mmio_1gb(controller.mmio_base);
 
-        let base = controller.mmio_base as *const u8;
         let cap_length = read8(base, 0x00);
         let hci_version = read16(base, 0x02);
         let hcsparams1 = read32(base, 0x04);
@@ -246,7 +241,11 @@ pub fn reset_port(controller: XhciController, port_number: u8) -> Option<XhciInf
 
         power_ports(op as *mut u8, max_ports);
         wait_for_ports_to_settle();
-        let reset_ports = if reset_one_port(op as *mut u8, port_number - 1) { 1 } else { 0 };
+        let reset_ports = if reset_one_port(op as *mut u8, port_number - 1) {
+            1
+        } else {
+            0
+        };
         wait_for_ports_to_settle();
         let (connected_ports, enabled_ports, powered_ports, portsc_raw) = scan_ports(op, max_ports);
 
@@ -287,8 +286,7 @@ pub fn init_keyboard_on_port(controller: XhciController, only_port: u8) -> bool 
         KBD_EP_INDEX = 0;
         KBD_EP_DOORBELL = core::ptr::null_mut();
 
-        map_mmio_1gb(controller.mmio_base);
-        let base = controller.mmio_base as *const u8;
+        let base = map_mmio_1gb(controller.mmio_base);
         let cap_length = read8(base, 0x00);
         let hcsparams1 = read32(base, 0x04);
         let hcsparams2 = read32(base, 0x08);
@@ -297,7 +295,11 @@ pub fn init_keyboard_on_port(controller: XhciController, only_port: u8) -> bool 
         let max_slots = (hcsparams1 & 0xFF) as u8;
         let max_ports = ((hcsparams1 >> 24) & 0xFF) as u8;
         let scratchpads = ((((hcsparams2 >> 27) & 0x1F) << 5) | ((hcsparams2 >> 21) & 0x1F)) as u8;
-        let context_size = if hccparams1 & (1 << 2) != 0 { 64usize } else { 32usize };
+        let context_size = if hccparams1 & (1 << 2) != 0 {
+            64usize
+        } else {
+            32usize
+        };
 
         if cap_length == 0 || dboff == 0 || max_ports == 0 {
             return false;
@@ -437,10 +439,26 @@ unsafe fn basic_bringup(base: *const u8, op: *const u8, max_slots: u8, scratchpa
         return false;
     }
 
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(COMMAND_RING) as *mut u8, 0, core::mem::size_of::<TrbRing>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(EVENT_RING) as *mut u8, 0, core::mem::size_of::<EventRing>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(DCBAA) as *mut u8, 0, core::mem::size_of::<Dcbaa>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(ERST) as *mut u8, 0, core::mem::size_of::<Erst>());
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(COMMAND_RING) as *mut u8,
+        0,
+        core::mem::size_of::<TrbRing>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(EVENT_RING) as *mut u8,
+        0,
+        core::mem::size_of::<EventRing>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(DCBAA) as *mut u8,
+        0,
+        core::mem::size_of::<Dcbaa>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(ERST) as *mut u8,
+        0,
+        core::mem::size_of::<Erst>(),
+    );
 
     setup_scratchpads(scratchpads);
 
@@ -492,7 +510,11 @@ unsafe fn power_ports(op: *mut u8, max_ports: u8) {
     for port in 0..max_ports.min(32) {
         let offset = 0x400 + port as usize * 0x10;
         let portsc = read32(op as *const u8, offset);
-        write32(op, offset, (portsc & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_CHANGE_BITS);
+        write32(
+            op,
+            offset,
+            (portsc & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_CHANGE_BITS,
+        );
     }
 
     for _ in 0..200_000 {
@@ -557,7 +579,11 @@ unsafe fn reset_one_port(op: *mut u8, port: u8) -> bool {
         return false;
     }
 
-    write32(op, offset, (portsc & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_PR | PORTSC_CHANGE_BITS);
+    write32(
+        op,
+        offset,
+        (portsc & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_PR | PORTSC_CHANGE_BITS,
+    );
 
     for _ in 0..1_000_000 {
         if read32(op as *const u8, offset) & PORTSC_PR == 0 {
@@ -571,7 +597,11 @@ unsafe fn reset_one_port(op: *mut u8, port: u8) -> bool {
     }
 
     let after = read32(op as *const u8, offset);
-    write32(op, offset, (after & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_CHANGE_BITS);
+    write32(
+        op,
+        offset,
+        (after & PORTSC_RW_PRESERVE) | PORTSC_PP | PORTSC_CHANGE_BITS,
+    );
     true
 }
 
@@ -613,14 +643,21 @@ unsafe fn setup_scratchpads(count: u8) {
     }
 
     let pages = core::ptr::addr_of!(SCRATCHPAD_PAGES.bytes) as u64;
-    for i in 0..count {
-        SCRATCHPAD_POINTERS[i] = pages + (i as u64 * 4096);
+    for (i, ptr) in SCRATCHPAD_POINTERS.iter_mut().enumerate().take(count) {
+        *ptr = pages + (i as u64 * 4096);
     }
 
     DCBAA.entries[0] = core::ptr::addr_of!(SCRATCHPAD_POINTERS) as u64;
 }
 
-unsafe fn try_keyboard_on_port(base: *const u8, _op: *const u8, dboff: usize, context_size: usize, port_number: u8, portsc: u32) -> bool {
+unsafe fn try_keyboard_on_port(
+    base: *const u8,
+    _op: *const u8,
+    dboff: usize,
+    context_size: usize,
+    port_number: u8,
+    portsc: u32,
+) -> bool {
     KBD_STAGE = 2;
     KBD_SLOT = 0;
     KBD_EP_INDEX = 0;
@@ -640,14 +677,33 @@ unsafe fn try_keyboard_on_port(base: *const u8, _op: *const u8, dboff: usize, co
     };
     KBD_SLOT = slot;
 
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(INPUT_CONTEXT) as *mut u8, 0, core::mem::size_of::<ContextStore>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(DEVICE_CONTEXT) as *mut u8, 0, core::mem::size_of::<ContextStore>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(CONTROL_RING) as *mut u8, 0, core::mem::size_of::<EpRing>());
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(INTERRUPT_RING) as *mut u8, 0, core::mem::size_of::<EpRing>());
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(INPUT_CONTEXT) as *mut u8,
+        0,
+        core::mem::size_of::<ContextStore>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(DEVICE_CONTEXT) as *mut u8,
+        0,
+        core::mem::size_of::<ContextStore>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(CONTROL_RING) as *mut u8,
+        0,
+        core::mem::size_of::<EpRing>(),
+    );
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(INTERRUPT_RING) as *mut u8,
+        0,
+        core::mem::size_of::<EpRing>(),
+    );
 
     let input = core::ptr::addr_of_mut!(INPUT_CONTEXT.bytes) as *mut u8;
     let device = core::ptr::addr_of!(DEVICE_CONTEXT.bytes) as u64;
-    core::ptr::write_volatile(core::ptr::addr_of_mut!(DCBAA.entries[slot as usize]), device);
+    core::ptr::write_volatile(
+        core::ptr::addr_of_mut!(DCBAA.entries[slot as usize]),
+        device,
+    );
 
     write_ctx(input, context_size, 0, 1, 0x3); // Add Slot + EP0 contexts.
     let speed = ((portsc >> 10) & 0xF).max(1);
@@ -671,7 +727,12 @@ unsafe fn try_keyboard_on_port(base: *const u8, _op: *const u8, dboff: usize, co
 
     KBD_STAGE = 3;
     compiler_fence(Ordering::SeqCst);
-    if !address_device(base, dboff, slot, core::ptr::addr_of!(INPUT_CONTEXT.bytes) as u64) {
+    if !address_device(
+        base,
+        dboff,
+        slot,
+        core::ptr::addr_of!(INPUT_CONTEXT.bytes) as u64,
+    ) {
         let _ = disable_slot(base, dboff, slot);
         return false;
     }
@@ -736,26 +797,52 @@ unsafe fn disable_slot(base: *const u8, dboff: usize, slot: u8) -> Option<u8> {
     if slot == 0 {
         return None;
     }
-    submit_command([0, 0, 0, (TRB_TYPE_DISABLE_SLOT << 10) | ((slot as u32) << 24)], base, dboff)
+    submit_command(
+        [
+            0,
+            0,
+            0,
+            (TRB_TYPE_DISABLE_SLOT << 10) | ((slot as u32) << 24),
+        ],
+        base,
+        dboff,
+    )
 }
 
 unsafe fn address_device(base: *const u8, dboff: usize, slot: u8, input_ctx: u64) -> bool {
-    submit_command([
-        input_ctx as u32,
-        (input_ctx >> 32) as u32,
-        0,
-        (TRB_TYPE_ADDRESS_DEVICE << 10) | ((slot as u32) << 24),
-    ], base, dboff).is_some()
+    submit_command(
+        [
+            input_ctx as u32,
+            (input_ctx >> 32) as u32,
+            0,
+            (TRB_TYPE_ADDRESS_DEVICE << 10) | ((slot as u32) << 24),
+        ],
+        base,
+        dboff,
+    )
+    .is_some()
 }
 
-unsafe fn configure_interrupt_endpoint(base: *const u8, dboff: usize, slot: u8, context_size: usize, ep_addr: u8, mps: u16, interval: u8) -> bool {
+unsafe fn configure_interrupt_endpoint(
+    base: *const u8,
+    dboff: usize,
+    slot: u8,
+    context_size: usize,
+    ep_addr: u8,
+    mps: u16,
+    interval: u8,
+) -> bool {
     let ep_num = ep_addr & 0x0F;
     let ep_index = ep_num * 2 + if ep_addr & 0x80 != 0 { 1 } else { 0 };
     if ep_index == 0 || (ep_index as usize + 1) * context_size >= 4096 {
         return false;
     }
 
-    core::ptr::write_bytes(core::ptr::addr_of_mut!(INPUT_CONTEXT) as *mut u8, 0, core::mem::size_of::<ContextStore>());
+    core::ptr::write_bytes(
+        core::ptr::addr_of_mut!(INPUT_CONTEXT) as *mut u8,
+        0,
+        core::mem::size_of::<ContextStore>(),
+    );
     let input = core::ptr::addr_of_mut!(INPUT_CONTEXT.bytes) as *mut u8;
     write_ctx(input, context_size, 0, 1, 1 | (1u32 << ep_index));
 
@@ -763,7 +850,11 @@ unsafe fn configure_interrupt_endpoint(base: *const u8, dboff: usize, slot: u8, 
     let device = core::ptr::addr_of!(DEVICE_CONTEXT.bytes) as *const u8;
     core::ptr::copy_nonoverlapping(device, slot_ctx, context_size);
     let slot0 = read_ctx_raw(slot_ctx, 0);
-    write_ctx_raw(slot_ctx, 0, (slot0 & !(0x1F << 27)) | ((ep_index as u32) << 27));
+    write_ctx_raw(
+        slot_ctx,
+        0,
+        (slot0 & !(0x1F << 27)) | ((ep_index as u32) << 27),
+    );
 
     let int_ring = core::ptr::addr_of!(INTERRUPT_RING.trbs) as u64;
     INTERRUPT_RING.trbs[EP_RING_TRBS - 1][0] = int_ring as u32;
@@ -773,7 +864,11 @@ unsafe fn configure_interrupt_endpoint(base: *const u8, dboff: usize, slot: u8, 
     // Input Context starts with the Input Control Context. Device Context Index
     // 0 (slot) therefore lives at +1, EP0 DCI 1 at +2, EP1 IN DCI 3 at +4.
     let ep_ctx = input.add(context_size * (ep_index as usize + 1));
-    let interval_value = if interval == 0 { 0 } else { (interval - 1).min(15) as u32 };
+    let interval_value = if interval == 0 {
+        0
+    } else {
+        (interval - 1).min(15) as u32
+    };
     write_ctx_raw(ep_ctx, 0, interval_value << 16);
     write_ctx_raw(ep_ctx, 1, (3 << 1) | (7 << 3) | ((mps as u32) << 16));
     write_ctx_raw(ep_ctx, 2, (int_ring as u32) | 1);
@@ -781,12 +876,17 @@ unsafe fn configure_interrupt_endpoint(base: *const u8, dboff: usize, slot: u8, 
     write_ctx_raw(ep_ctx, 4, ((mps as u32) << 16) | 8);
 
     let input_ctx = core::ptr::addr_of!(INPUT_CONTEXT.bytes) as u64;
-    let ok = submit_command([
-        input_ctx as u32,
-        (input_ctx >> 32) as u32,
-        0,
-        (TRB_TYPE_CONFIGURE_ENDPOINT << 10) | ((slot as u32) << 24),
-    ], base, dboff).is_some();
+    let ok = submit_command(
+        [
+            input_ctx as u32,
+            (input_ctx >> 32) as u32,
+            0,
+            (TRB_TYPE_CONFIGURE_ENDPOINT << 10) | ((slot as u32) << 24),
+        ],
+        base,
+        dboff,
+    )
+    .is_some();
 
     if ok {
         KBD_SLOT = slot;
@@ -877,8 +977,20 @@ unsafe fn control_get_descriptor(slot: u8, desc_type: u16, index: u16, out: &mut
     }
 
     core::ptr::write_bytes(core::ptr::addr_of_mut!(CONTROL_DATA) as *mut u8, 0, 256);
-    let setup = setup_packet(0x80, REQUEST_GET_DESCRIPTOR, (desc_type << 8) | index, 0, len as u16);
-    if !control_transfer(slot, setup, true, core::ptr::addr_of!(CONTROL_DATA) as u64, len as u32) {
+    let setup = setup_packet(
+        0x80,
+        REQUEST_GET_DESCRIPTOR,
+        (desc_type << 8) | index,
+        0,
+        len as u16,
+    );
+    if !control_transfer(
+        slot,
+        setup,
+        true,
+        core::ptr::addr_of!(CONTROL_DATA) as u64,
+        len as u32,
+    ) {
         return false;
     }
 
@@ -938,7 +1050,7 @@ unsafe fn control_transfer(slot: u8, setup: u64, data_in: bool, data_ptr: u64, l
         (TRB_TYPE_STATUS_STAGE << 10) | (if data_in { 0 } else { 1 << 16 }) | (1 << 5),
     ]);
 
-    let doorbell = (core::ptr::addr_of!(KBD_EP_DOORBELL) as *const *mut u32).read();
+    let doorbell = core::ptr::addr_of!(KBD_EP_DOORBELL).read();
     if doorbell.is_null() {
         return false;
     }
@@ -948,14 +1060,13 @@ unsafe fn control_transfer(slot: u8, setup: u64, data_in: bool, data_ptr: u64, l
 }
 
 unsafe fn push_control_trb(mut trb: [u32; 4]) {
+    trb[3] = (trb[3] & !1) | CONTROL_CYCLE;
+    write_control_trb(CONTROL_ENQUEUE, trb);
+    CONTROL_ENQUEUE += 1;
     if CONTROL_ENQUEUE >= EP_RING_TRBS - 1 {
         CONTROL_ENQUEUE = 0;
         CONTROL_CYCLE ^= 1;
     }
-
-    trb[3] = (trb[3] & !1) | CONTROL_CYCLE;
-    write_control_trb(CONTROL_ENQUEUE, trb);
-    CONTROL_ENQUEUE += 1;
 }
 
 unsafe fn write_control_trb(index: usize, trb: [u32; 4]) {
@@ -1011,11 +1122,12 @@ fn find_keyboard_endpoint(cfg: &[u8]) -> Option<(u8, u8, u16, u8)> {
                     KBD_INTERFACE_PROTOCOL = protocol;
                 }
                 hid_interface = Some(iface);
-                boot_keyboard_interface = if subclass == HID_SUBCLASS_BOOT && protocol == HID_PROTOCOL_KEYBOARD {
-                    Some(iface)
-                } else {
-                    None
-                };
+                boot_keyboard_interface =
+                    if subclass == HID_SUBCLASS_BOOT && protocol == HID_PROTOCOL_KEYBOARD {
+                        Some(iface)
+                    } else {
+                        None
+                    };
             } else {
                 hid_interface = None;
                 boot_keyboard_interface = None;
@@ -1045,12 +1157,15 @@ fn find_keyboard_endpoint(cfg: &[u8]) -> Option<(u8, u8, u16, u8)> {
 
 unsafe fn submit_interrupt_in(buffer: u64, len: u32) -> bool {
     let idx = KBD_RING_ENQUEUE;
-    write_interrupt_trb(idx, [
-        buffer as u32,
-        (buffer >> 32) as u32,
-        len,
-        (TRB_TYPE_NORMAL << 10) | (1 << 5) | KBD_RING_CYCLE,
-    ]);
+    write_interrupt_trb(
+        idx,
+        [
+            buffer as u32,
+            (buffer >> 32) as u32,
+            len,
+            (TRB_TYPE_NORMAL << 10) | (1 << 5) | KBD_RING_CYCLE,
+        ],
+    );
 
     KBD_RING_ENQUEUE += 1;
     if KBD_RING_ENQUEUE >= EP_RING_TRBS - 1 {
@@ -1064,12 +1179,25 @@ unsafe fn submit_interrupt_in(buffer: u64, len: u32) -> bool {
 }
 
 unsafe fn write_interrupt_trb(index: usize, trb: [u32; 4]) {
-    core::ptr::write_volatile(core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][0]), trb[0]);
-    core::ptr::write_volatile(core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][1]), trb[1]);
-    core::ptr::write_volatile(core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][2]), trb[2]);
-    core::ptr::write_volatile(core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][3]), trb[3]);
+    core::ptr::write_volatile(
+        core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][0]),
+        trb[0],
+    );
+    core::ptr::write_volatile(
+        core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][1]),
+        trb[1],
+    );
+    core::ptr::write_volatile(
+        core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][2]),
+        trb[2],
+    );
+    core::ptr::write_volatile(
+        core::ptr::addr_of_mut!(INTERRUPT_RING.trbs[index][3]),
+        trb[3],
+    );
 }
 
+#[allow(clippy::needless_range_loop)]
 unsafe fn handle_keyboard_report() {
     let mods = core::ptr::read_volatile(core::ptr::addr_of!(KEYBOARD_REPORT[0]));
     let shift = mods & 0x22 != 0;
@@ -1088,8 +1216,8 @@ unsafe fn handle_keyboard_report() {
 }
 
 unsafe fn key_in_last_report(key: u8) -> bool {
-    for i in 0..6 {
-        if KBD_LAST_KEYS[i] == key {
+    for &k in &KBD_LAST_KEYS {
+        if k == key {
             return true;
         }
     }
@@ -1105,7 +1233,11 @@ fn hid_key_to_ascii(key: u8, shift: bool) -> Option<u8> {
         0x1E..=0x26 => {
             let normal = b"123456789";
             let shifted = b"!@#$%^&*(";
-            Some(if shift { shifted[(key - 0x1E) as usize] } else { normal[(key - 0x1E) as usize] })
+            Some(if shift {
+                shifted[(key - 0x1E) as usize]
+            } else {
+                normal[(key - 0x1E) as usize]
+            })
         }
         0x27 => Some(if shift { b')' } else { b'0' }),
         0x28 => Some(b'\n'),
@@ -1159,31 +1291,21 @@ unsafe fn wait_command_clear(op: *const u8, bit: u32) -> bool {
     false
 }
 
-unsafe fn map_mmio_1gb(phys: u64) {
-    let pdpt_index = ((phys >> 30) & 0x1FF) as usize;
-    let pdpt = PDPT as *mut u64;
-
-    if *pdpt.add(pdpt_index) & 1 == 0 {
-        core::ptr::write_bytes(XHCI_PD as *mut u8, 0, 4096);
-
-        let base_idx = pdpt_index as u64 * 512;
-        let pd = XHCI_PD as *mut u64;
-        for i in 0u64..512 {
-            *pd.add(i as usize) = ((base_idx + i) << 21) | 0x83;
+unsafe fn map_mmio_1gb(phys: u64) -> *const u8 {
+    if phys < 0x1_0000_0000 {
+        phys as *const u8
+    } else {
+        match crate::paging::map_mmio(
+            crate::paging::PhysAddr(phys),
+            0x10000,
+            crate::paging::PageTableFlags::PRESENT
+                | crate::paging::PageTableFlags::WRITABLE
+                | crate::paging::PageTableFlags::CACHE_DISABLE,
+        ) {
+            Ok(region) => region.virt_addr().as_u64() as *const u8,
+            Err(_) => phys as *const u8,
         }
-
-        *pdpt.add(pdpt_index) = XHCI_PD | 0x03;
-        flush_tlb();
     }
-}
-
-unsafe fn flush_tlb() {
-    core::arch::asm!(
-        "mov rax, cr3",
-        "mov cr3, rax",
-        out("rax") _,
-        options(nostack, preserves_flags)
-    );
 }
 
 unsafe fn read8(base: *const u8, offset: usize) -> u8 {

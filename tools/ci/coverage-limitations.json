@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "tests": [
+    {
+      "name": "G0.2.1 USB-exclusive HID keyboard input",
+      "status": "NOT VERIFIED",
+      "reason": "This repository snapshot has no standalone G0.2.1 test script. G0.2 QEMU smoke enumerates a USB keyboard but injects shell keys through QMP sendkey, which may use emulated PS/2 input."
+    },
+    {
+      "name": "HP 240 G8 bare-metal xHCI keyboard",
+      "status": "NOT VERIFIED",
+      "reason": "GitHub-hosted QEMU runners do not provide this physical machine or USB path."
+    },
+    {
+      "name": "VMware Workstation UEFI compatibility",
+      "status": "NOT VERIFIED",
+      "reason": "No VMware Workstation runtime is available on standard GitHub-hosted runners."
+    },
+    {
+      "name": "M19.2 userspace SMP and cross-CPU TLB shootdown",
+      "status": "NOT VERIFIED",
+      "reason": "The audited implementation and milestone reports state that userspace SMP and remote TLB shootdown are not implemented/verified. Kernel-worker SMP tests do not establish userspace SMP."
+    }
+  ]
+}

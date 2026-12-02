@@ -1,10 +1,3 @@
-// ============================================================================
-// AMoonOS - Port I/O
-// ============================================================================
-// Low-level x86 port read/write using `in` and `out` instructions.
-// Used for PIC, keyboard, PIT, and other hardware communication.
-// ============================================================================
-
 /// Read a byte from an I/O port
 #[inline]
 pub unsafe fn inb(port: u16) -> u8 {
@@ -33,6 +26,19 @@ pub unsafe fn outb(port: u16, value: u8) {
 #[inline]
 pub unsafe fn io_wait() {
     outb(0x80, 0);
+}
+
+#[allow(dead_code)]
+#[inline]
+pub unsafe fn inw(port: u16) -> u16 {
+    let value: u16;
+    core::arch::asm!(
+        "in ax, dx",
+        out("ax") value,
+        in("dx") port,
+        options(nomem, nostack, preserves_flags)
+    );
+    value
 }
 
 #[allow(dead_code)]

@@ -1,11 +1,3 @@
-// ============================================================================
-// AMoonOS Driver Container (.adrv)
-// ============================================================================
-// First-stage dynamic driver support. AMoonOS can validate .adrv containers,
-// register them in a small in-kernel module table, and unload them from RAM.
-// Executing driver code is intentionally kept behind a later ABI layer.
-// ============================================================================
-
 pub const ADRV_MAGIC: [u8; 4] = *b"ADRV";
 pub const ADRV_VERSION: u16 = 1;
 pub const ADRV_ARCH_X86_64: u16 = 0x8664;
@@ -147,7 +139,9 @@ pub fn parse(blob: &[u8]) -> Result<Image<'_>, LoadError> {
     if header.arch != ADRV_ARCH_X86_64 {
         return Err(LoadError::BadArch);
     }
-    if (header.header_len as usize) > blob.len() || (header.header_len as usize) < ADRV_MIN_HEADER_LEN {
+    if (header.header_len as usize) > blob.len()
+        || (header.header_len as usize) < ADRV_MIN_HEADER_LEN
+    {
         return Err(LoadError::BadHeaderLength);
     }
     if header.checksum != 0 && checksum(blob) != header.checksum {
@@ -240,22 +234,14 @@ pub fn stop(name: &[u8]) -> Result<DriverInfo, LoadError> {
 }
 
 pub fn loaded_count() -> usize {
-    let mut count = 0usize;
-    unsafe {
-        for i in 0..MAX_DRIVERS {
-            if DRIVERS[i].used {
-                count += 1;
-            }
-        }
-    }
-    count
+    unsafe { DRIVERS.iter().filter(|s| s.used).count() }
 }
 
 pub fn for_each(mut f: impl FnMut(DriverInfo)) {
     unsafe {
-        for i in 0..MAX_DRIVERS {
-            if DRIVERS[i].used {
-                f(DRIVERS[i].info);
+        for slot in DRIVERS.iter() {
+            if slot.used {
+                f(slot.info);
             }
         }
     }
@@ -303,7 +289,7 @@ pub fn error_name(err: LoadError) -> &'static str {
 
 pub fn build_demo_image(out: &mut [u8]) -> Option<usize> {
     let entry = b"demo_init";
-    let payload = b"abi=1\ninit=demo_init\nmessage=AMoonOS dynamic driver demo\n";
+    let payload = b"abi=1\ninit=demo_init\nmessage=VeyOS dynamic driver demo\n";
     let entry_offset = ADRV_MIN_HEADER_LEN;
     let payload_offset = entry_offset + entry.len();
     let total_len = payload_offset + payload.len();
@@ -358,41 +344,26 @@ fn copy_name<const N: usize>(name: &[u8], max_len: usize) -> Result<([u8; N], us
     }
 
     let mut out = [0u8; N];
-    for i in 0..(end - start) {
+    for (i, slot) in out.iter_mut().take(end - start).enumerate() {
         let ch = name[start + i];
-        if ch < 0x21 || ch > 0x7E || ch == b'/' || ch == b'\\' {
+        if !(0x21..=0x7E).contains(&ch) || ch == b'/' || ch == b'\\' {
             return Err(LoadError::BadName);
         }
-        out[i] = ch;
+        *slot = ch;
     }
     Ok((out, end - start))
 }
 
 unsafe fn find_slot(name: &[u8; MAX_NAME_LEN], name_len: usize) -> Option<usize> {
-    for i in 0..MAX_DRIVERS {
-        if DRIVERS[i].used && DRIVERS[i].info.name_len == name_len {
-            let mut same = true;
-            for j in 0..name_len {
-                if DRIVERS[i].info.name[j] != name[j] {
-                    same = false;
-                    break;
-                }
-            }
-            if same {
-                return Some(i);
-            }
-        }
-    }
-    None
+    DRIVERS.iter().position(|slot| {
+        slot.used
+            && slot.info.name_len == name_len
+            && slot.info.name[..name_len] == name[..name_len]
+    })
 }
 
 unsafe fn find_free_slot() -> Option<usize> {
-    for i in 0..MAX_DRIVERS {
-        if !DRIVERS[i].used {
-            return Some(i);
-        }
-    }
-    None
+    DRIVERS.iter().position(|slot| !slot.used)
 }
 
 fn run_fake_init(info: &DriverInfo) -> Result<u32, LoadError> {

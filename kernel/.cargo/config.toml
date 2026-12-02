@@ -3,5 +3,5 @@ build-std = ["core", "compiler_builtins", "alloc"]
 build-std-features = ["compiler-builtins-mem"]
 json-target-spec = true
 
-[target.x86_64-amoonos]
+[target.x86_64-veyos]
 rustflags = ["-C", "link-arg=-Tlinker.ld", "-C", "link-arg=-n"]

@@ -20,11 +20,11 @@ DRIVER_TYPES = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build an AMoonOS .adrv container")
+    parser = argparse.ArgumentParser(description="Build a VeyOS .adrv container")
     parser.add_argument("--type", default="usb", choices=DRIVER_TYPES.keys())
     parser.add_argument("--entry", default="demo_init")
     parser.add_argument("--flags", default="0x1")
-    parser.add_argument("--payload", default="abi=1\ninit=demo_init\nmessage=AMoonOS dynamic driver demo\n")
+    parser.add_argument("--payload", default="abi=1\ninit=demo_init\nmessage=VeyOS dynamic driver demo\n")
     parser.add_argument("output")
     args = parser.parse_args()
 

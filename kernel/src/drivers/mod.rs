@@ -1,10 +1,4 @@
-// ============================================================================
-// AMoonOS - Driver Subsystem
-// ============================================================================
-// Early drivers are built into the kernel as Rust modules. Future loadable
-// drivers will use the .adrv container parsed by crate::adrv.
-// ============================================================================
-
+pub mod ahci;
 pub mod pci;
 pub mod xhci;
 
@@ -13,12 +7,16 @@ pub struct DriverStatus {
     pub pci_devices: u16,
     pub xhci: Option<pci::XhciController>,
     pub xhci_info: Option<xhci::XhciInfo>,
+    pub ahci: Option<pci::AhciController>,
+    pub sata_ready: bool,
 }
 
 static mut STATUS: DriverStatus = DriverStatus {
     pci_devices: 0,
     xhci: None,
     xhci_info: None,
+    ahci: None,
+    sata_ready: false,
 };
 
 pub fn init() -> DriverStatus {
@@ -27,10 +25,15 @@ pub fn init() -> DriverStatus {
         Some(controller) => xhci::inspect(controller),
         None => None,
     };
+
+    let sata_ready = ahci::init().is_some();
+
     let status = DriverStatus {
         pci_devices: pci_summary.devices,
         xhci: pci_summary.xhci,
         xhci_info,
+        ahci: pci_summary.ahci,
+        sata_ready,
     };
 
     unsafe {
@@ -55,30 +58,22 @@ pub fn refresh_xhci() -> DriverStatus {
 }
 
 pub fn reset_xhci_port(port_number: u8) -> DriverStatus {
-    unsafe {
-        if let Some(controller) = STATUS.xhci {
-            STATUS.xhci_info = xhci::reset_port(controller, port_number);
-        }
-        STATUS
-    }
+    // VDBA owns active xHCI slots and transfer rings. A legacy reset could
+    // invalidate those resources, so this compatibility entrypoint is now
+    // diagnostic-only until coordinated VDBA teardown exists.
+    let _ = port_number;
+    status()
 }
 
 pub fn init_usb_keyboard() -> bool {
-    unsafe {
-        match STATUS.xhci {
-            Some(controller) => xhci::init_keyboard(controller),
-            None => false,
-        }
-    }
+    // The legacy keyboard path initializes the controller independently.
+    // USB HID enumeration is owned by VDBA to avoid double initialization.
+    false
 }
 
 pub fn init_usb_keyboard_on_port(port_number: u8) -> bool {
-    unsafe {
-        match STATUS.xhci {
-            Some(controller) => xhci::init_keyboard_on_port(controller, port_number),
-            None => false,
-        }
-    }
+    let _ = port_number;
+    false
 }
 
 pub fn poll_usb_keyboard() {

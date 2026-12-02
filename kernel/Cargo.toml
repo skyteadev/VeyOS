@@ -1,9 +1,9 @@
 [package]
-name = "amoonos-kernel"
+name = "veyos-kernel"
 version = "0.1.0"
 edition = "2021"
 authors = ["CongMC"]
-description = "AMoonOS - A bare-metal OS kernel written in Rust"
+description = "VeyOS - A bare-metal 64-bit OS kernel written in Rust"
 
 [dependencies]
 font8x8 = { version = "0.2", default-features = false }
@@ -13,5 +13,14 @@ panic = "abort"
 
 [profile.release]
 panic = "abort"
-opt-level = 2
+opt-level = "s" # Keep runtime behavior aligned with tested kernel code generation.
+codegen-units = 1
 lto = true
+
+[features]
+default = []
+# DESTRUCTIVE: only enable with a disposable diagnostic disk.
+disposable-disk-tests = []
+m16-vdfs-persistence-test = []
+m17-vdfs-fault-injection = []
+m18-vdfs-journal-test = ["m16-vdfs-persistence-test"]

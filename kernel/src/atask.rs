@@ -1,18 +1,4 @@
-// ============================================================================
-// AMoonOS - ATask (System Monitor)
-// ============================================================================
-// A btop-style TUI system monitor showing:
-//   - CPU activity (poll counter as proxy)
-//   - Memory map overview
-//   - Uptime (tick counter)
-//   - Kernel info
-//   - Live-updating dashboard
-//
-// Press 'q' or ESC to exit back to shell.
-// ============================================================================
-
-use crate::vga::{Vga, Color, ColorCode};
-
+use crate::vga::{Color, ColorCode, Vga};
 
 // Simple tick counter for uptime (incremented in main poll loop)
 static mut TICK_COUNT: u32 = 0;
@@ -38,7 +24,9 @@ fn get_polls() -> u32 {
 
 /// Reset poll counter
 fn reset_polls() {
-    unsafe { POLL_COUNT = 0; }
+    unsafe {
+        POLL_COUNT = 0;
+    }
 }
 
 /// Run the ATask system monitor (full-screen TUI)
@@ -53,24 +41,25 @@ pub fn run(screen: &mut Vga) {
 
     loop {
         // Check keyboard via interrupt-driven buffer
-        if let Some(key) = crate::keyboard::read_key() {
-            match key {
-                b'q' | 0x1B => return, // q or ESC - quit
-                _ => {}
-            }
+        if let Some(b'q' | 0x1B) = crate::keyboard::read_key() {
+            return;
         }
 
         // Update every ~50000 iterations (rough timing without PIT)
         refresh_counter = refresh_counter.wrapping_add(1);
-        if refresh_counter % 50000 == 0 {
+        if refresh_counter.is_multiple_of(50000) {
             // Calculate "CPU activity" based on poll speed
             let polls = get_polls();
             reset_polls();
 
             // Normalize to 0-20 range for bar graph
-            let activity = if polls > 100000 { 20u8 }
-                else if polls > 50000 { ((polls / 5000) as u8).min(20) }
-                else { ((polls / 3000) as u8).min(20).max(1) };
+            let activity = if polls > 100000 {
+                20u8
+            } else if polls > 50000 {
+                ((polls / 5000) as u8).min(20)
+            } else {
+                ((polls / 3000) as u8).clamp(1, 20)
+            };
 
             cpu_bars[bar_idx] = activity;
             bar_idx = (bar_idx + 1) % 20;
@@ -92,7 +81,7 @@ fn draw_frame(screen: &mut Vga) {
     // Title bar
     screen.set_color(ColorCode::new(Color::Black, Color::Cyan));
     screen.fill_rect(0, 0, 80, 1, b' ');
-    screen.write_string_at(2, 0, "ATask - AMoonOS System Monitor");
+    screen.write_string_at(2, 0, "ATask - VeyOS System Monitor");
     screen.write_string_at(60, 0, "Press Q to exit");
 
     // Box borders using ASCII
@@ -111,9 +100,9 @@ fn draw_frame(screen: &mut Vga) {
     screen.set_color(ColorCode::new(Color::Black, Color::DarkGray));
     screen.fill_rect(0, 24, 80, 1, b' ');
     screen.set_color(ColorCode::new(Color::White, Color::DarkGray));
-    screen.write_string_at(2, 24, "AMoonOS v0.1.0");
+    screen.write_string_at(2, 24, "VeyOS v0.1.0");
     screen.set_color(ColorCode::new(Color::Yellow, Color::DarkGray));
-    screen.write_string_at(55, 24, "The moon rises.");
+    screen.write_string_at(55, 24, "Welcome to VeyOS.");
 }
 
 /// Draw a box with title

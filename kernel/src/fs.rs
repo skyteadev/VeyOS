@@ -1,16 +1,6 @@
-// ============================================================================
-// AMoonOS - Early RAM Filesystem
-// ============================================================================
-// Fixed-size in-memory filesystem used until AMoonOS has block devices and a
-// persistent on-disk format. The public API is intentionally small so a later
-// FAT/AMFS backend can replace the storage layer without rewriting shell code.
-// ============================================================================
-
 const MAX_FILES: usize = 16;
 const MAX_NAME_LEN: usize = 32;
 const MAX_FILE_SIZE: usize = 1024;
-const BOOT_ADRV_BASE_ADDR: *const u64 = 0x04D0 as *const u64;
-const BOOT_ADRV_LEN_ADDR: *const u32 = 0x04D8 as *const u32;
 
 #[derive(Clone, Copy)]
 struct FileEntry {
@@ -48,7 +38,7 @@ static EMPTY_FILE: FileEntry = FileEntry {
 static mut FILES: [FileEntry; MAX_FILES] = [EMPTY_FILE; MAX_FILES];
 static mut INITIALIZED: bool = false;
 
-pub fn init() {
+pub fn init(driver_info: &crate::boot_info::BootDriverInfo) {
     unsafe {
         if INITIALIZED {
             return;
@@ -58,18 +48,18 @@ pub fn init() {
 
     let _ = write(
         b"readme.txt",
-        b"AMoonOS ramfs is online.\nFiles live in RAM for now.\n",
-    );
-    let _ = write(
-        b"hello.amc",
-        b"color 14\nprintln \"Hello from ramfs!\"\ncolor 8\nprintln \"The moon rises.\"\nexit\n",
+        b"VeyOS ramfs is online.\nFiles live in RAM for now.\n",
     );
 
-    unsafe {
-        let boot_adrv_base = *BOOT_ADRV_BASE_ADDR;
-        let boot_adrv_len = *BOOT_ADRV_LEN_ADDR as usize;
-        if boot_adrv_base != 0 && boot_adrv_len > 0 && boot_adrv_len <= MAX_FILE_SIZE {
-            let data = core::slice::from_raw_parts(boot_adrv_base as *const u8, boot_adrv_len);
+    if driver_info.base != 0
+        && driver_info.length > 0
+        && (driver_info.length as usize) <= MAX_FILE_SIZE
+    {
+        unsafe {
+            let data = core::slice::from_raw_parts(
+                driver_info.base as *const u8,
+                driver_info.length as usize,
+            );
             let _ = write(b"demo.adrv", data);
         }
     }
@@ -80,25 +70,17 @@ pub fn is_initialized() -> bool {
 }
 
 pub fn file_count() -> usize {
-    let mut count = 0usize;
-    unsafe {
-        for i in 0..MAX_FILES {
-            if FILES[i].used {
-                count += 1;
-            }
-        }
-    }
-    count
+    unsafe { FILES.iter().filter(|f| f.used).count() }
 }
 
 pub fn for_each(mut f: impl FnMut(FileInfo)) {
     unsafe {
-        for i in 0..MAX_FILES {
-            if FILES[i].used {
+        for file in FILES.iter() {
+            if file.used {
                 f(FileInfo {
-                    name_len: FILES[i].name_len,
-                    name: FILES[i].name,
-                    len: FILES[i].len,
+                    name_len: file.name_len,
+                    name: file.name,
+                    len: file.len,
                 });
             }
         }
@@ -176,33 +158,25 @@ fn normalize_name(name: &[u8]) -> Result<([u8; MAX_NAME_LEN], usize), FsError> {
     }
 
     let mut out = [0u8; MAX_NAME_LEN];
-    for i in 0..len {
+    for (i, slot) in out.iter_mut().take(len).enumerate() {
         let ch = name[start + i];
-        if ch == b'/' || ch == b'\\' || ch < 0x21 || ch > 0x7E {
+        if ch == b'/' || ch == b'\\' || !(0x21..=0x7E).contains(&ch) {
             return Err(FsError::InvalidName);
         }
-        out[i] = ch;
+        *slot = ch;
     }
 
     Ok((out, len))
 }
 
 unsafe fn find_index(name: &[u8; MAX_NAME_LEN], name_len: usize) -> Option<usize> {
-    for i in 0..MAX_FILES {
-        if FILES[i].used && FILES[i].name_len == name_len && names_equal(&FILES[i].name, name, name_len) {
-            return Some(i);
-        }
-    }
-    None
+    FILES
+        .iter()
+        .position(|f| f.used && f.name_len == name_len && names_equal(&f.name, name, name_len))
 }
 
 unsafe fn find_free_index() -> Option<usize> {
-    for i in 0..MAX_FILES {
-        if !FILES[i].used {
-            return Some(i);
-        }
-    }
-    None
+    FILES.iter().position(|f| !f.used)
 }
 
 fn names_equal(a: &[u8; MAX_NAME_LEN], b: &[u8; MAX_NAME_LEN], len: usize) -> bool {

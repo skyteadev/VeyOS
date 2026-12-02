@@ -1,11 +1,5 @@
-// ============================================================================
-// AMoonOS - PS/2 Keyboard Driver
-// ============================================================================
-// Handles IRQ1 keyboard interrupts, translates Scan Code Set 1 to ASCII,
-// and stores keypresses in a circular buffer for the shell to consume.
-// ============================================================================
-
-use crate::port::{inb, outb, io_wait};
+use crate::port::{inb, io_wait, outb};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 const PS2_DATA: u16 = 0x60;
 const PS2_STATUS: u16 = 0x64;
@@ -35,13 +29,19 @@ static mut SHIFT_HELD: bool = false;
 static mut CAPS_LOCK: bool = false;
 static mut PS2_AVAILABLE: bool = false;
 static mut KEY_DOWN: [bool; 128] = [false; 128];
+const EVENT_BUF_SIZE: usize = 64;
+static mut EVENT_BUFFER: [Option<crate::vdba::ps2::KeyEvent>; EVENT_BUF_SIZE] = [None; EVENT_BUF_SIZE];
+static EVENT_HEAD: AtomicUsize = AtomicUsize::new(0);
+static EVENT_TAIL: AtomicUsize = AtomicUsize::new(0);
 
 fn wait_input_clear() -> bool {
     for _ in 0..100_000 {
         if unsafe { inb(PS2_STATUS) } & STATUS_INPUT_FULL == 0 {
             return true;
         }
-        unsafe { io_wait(); }
+        unsafe {
+            io_wait();
+        }
     }
     false
 }
@@ -51,7 +51,9 @@ fn wait_output_full() -> bool {
         if unsafe { inb(PS2_STATUS) } & STATUS_OUTPUT_FULL != 0 {
             return true;
         }
-        unsafe { io_wait(); }
+        unsafe {
+            io_wait();
+        }
     }
     false
 }
@@ -68,7 +70,9 @@ fn write_command(cmd: u8) -> bool {
     if !wait_input_clear() {
         return false;
     }
-    unsafe { outb(PS2_COMMAND, cmd); }
+    unsafe {
+        outb(PS2_COMMAND, cmd);
+    }
     true
 }
 
@@ -76,7 +80,9 @@ fn write_data(data: u8) -> bool {
     if !wait_input_clear() {
         return false;
     }
-    unsafe { outb(PS2_DATA, data); }
+    unsafe {
+        outb(PS2_DATA, data);
+    }
     true
 }
 
@@ -86,13 +92,21 @@ fn flush_output() {
             break;
         }
         let _ = unsafe { inb(PS2_DATA) };
-        unsafe { io_wait(); }
+        unsafe {
+            io_wait();
+        }
     }
 }
 
 /// Probe and initialize the legacy i8042/PS/2 keyboard path.
 pub fn init() -> bool {
-    unsafe { PS2_AVAILABLE = false; }
+    if crate::vdba::ps2::is_keyboard_available() {
+        return true;
+    }
+
+    unsafe {
+        PS2_AVAILABLE = false;
+    }
 
     let status = unsafe { inb(PS2_STATUS) };
     if status == 0xFF {
@@ -146,25 +160,33 @@ pub fn init() -> bool {
     flush_output();
     let scanning_ok = write_data(KBD_ENABLE_SCANNING) && read_data_timeout() == Some(KBD_ACK);
     let available = port1_ok || scanning_ok;
-    unsafe { PS2_AVAILABLE = available; }
+    unsafe {
+        PS2_AVAILABLE = available;
+    }
     available
 }
 
 pub fn is_available() -> bool {
-    unsafe { PS2_AVAILABLE }
+    crate::vdba::ps2::is_keyboard_available() || unsafe { PS2_AVAILABLE }
 }
 
-/// Poll the legacy PS/2 controller once.
-///
-/// Real UEFI hardware may not route IRQ1 through the legacy PIC after
-/// ExitBootServices, but the 8042 data port can still work for built-in
-/// laptop keyboards. This keeps the shell usable even when interrupts do not
-/// deliver keyboard scancodes.
+/// Poll the PS/2 controller and drain decoded keyboard events.
 pub fn poll() {
-    if !is_available() {
+    // Drain the unified queue, including USB HID and PS/2 decoded key events.
+    // Keep full key identity so navigation keys are not lost as non-ASCII.
+    for _ in 0..EVENT_BUF_SIZE {
+        let Some(event) = crate::vdba::input::poll_input() else { break; };
+        if let crate::vdba::input::InputEvent::Key(key) = event {
+            push_key_event(key);
+        }
+    }
+
+    // The active VDBA IRQ driver owns port 0x60 and decoding.
+    if crate::vdba::ps2::is_keyboard_available() || !is_available() {
         return;
     }
 
+    let _guard = InputGuard::new();
     unsafe {
         let status = inb(PS2_STATUS);
 
@@ -175,8 +197,49 @@ pub fn poll() {
     }
 }
 
+/// Discard bounded input already queued during firmware/driver startup before
+/// the interactive shell prompt is shown. This prevents stale PS/2/HID reports
+/// from becoming the first shell character while keeping live input intact.
+pub fn discard_pending_startup_input() -> usize {
+    let mut discarded = 0usize;
+    for _ in 0..4 {
+        poll();
+        let mut had_input = false;
+        while read_event().is_some() {
+            discarded = discarded.saturating_add(1);
+            had_input = true;
+        }
+        while read_key().is_some() {
+            discarded = discarded.saturating_add(1);
+            had_input = true;
+        }
+        if !had_input { break; }
+    }
+    discarded
+}
+
+fn push_key_event(event: crate::vdba::ps2::KeyEvent) {
+    let head = EVENT_HEAD.load(Ordering::Relaxed);
+    let tail = EVENT_TAIL.load(Ordering::Acquire);
+    let next = (head + 1) % EVENT_BUF_SIZE;
+    if next != tail {
+        unsafe { EVENT_BUFFER[head] = Some(event); }
+        EVENT_HEAD.store(next, Ordering::Release);
+    }
+}
+
+pub fn read_event() -> Option<crate::vdba::ps2::KeyEvent> {
+    let head = EVENT_HEAD.load(Ordering::Acquire);
+    let tail = EVENT_TAIL.load(Ordering::Relaxed);
+    if tail == head { return None; }
+    let event = unsafe { EVENT_BUFFER[tail].take() };
+    EVENT_TAIL.store((tail + 1) % EVENT_BUF_SIZE, Ordering::Release);
+    event
+}
+
 /// Called from ISR — translate scancode and push to buffer
 pub fn handle_scancode(scancode: u8) {
+    let _guard = InputGuard::new();
     unsafe {
         // Key release (bit 7 set)
         if scancode & 0x80 != 0 {
@@ -200,8 +263,14 @@ pub fn handle_scancode(scancode: u8) {
 
         // Key press
         match scancode {
-            0x2A | 0x36 => { SHIFT_HELD = true; return; }   // Shift pressed
-            0x3A => { CAPS_LOCK = !CAPS_LOCK; return; }     // Caps Lock toggle
+            0x2A | 0x36 => {
+                SHIFT_HELD = true;
+                return;
+            } // Shift pressed
+            0x3A => {
+                CAPS_LOCK = !CAPS_LOCK;
+                return;
+            } // Caps Lock toggle
             _ => {}
         }
 
@@ -214,27 +283,35 @@ pub fn handle_scancode(scancode: u8) {
 
 /// Push a key into the circular buffer
 unsafe fn push_key(ch: u8) {
-    let next = (BUF_HEAD + 1) % BUF_SIZE;
-    if next != BUF_TAIL {
+    let head = BUF_HEAD % BUF_SIZE;
+    let tail = BUF_TAIL % BUF_SIZE;
+    let next = (head + 1) % BUF_SIZE;
+    if next != tail {
         // Buffer not full
-        KEY_BUFFER[BUF_HEAD] = ch;
+        KEY_BUFFER[head] = ch;
         BUF_HEAD = next;
     }
     // If full, drop the keypress (simple overflow handling)
 }
 
 pub fn push_ascii(ch: u8) {
-    unsafe { push_key(ch); }
+    let _guard = InputGuard::new();
+    unsafe {
+        push_key(ch);
+    }
 }
 
 /// Pop a key from the buffer (returns None if empty)
 pub fn read_key() -> Option<u8> {
+    let _guard = InputGuard::new();
     unsafe {
-        if BUF_TAIL == BUF_HEAD {
+        let head = BUF_HEAD % BUF_SIZE;
+        let tail = BUF_TAIL % BUF_SIZE;
+        if tail == head {
             None
         } else {
-            let ch = KEY_BUFFER[BUF_TAIL];
-            BUF_TAIL = (BUF_TAIL + 1) % BUF_SIZE;
+            let ch = KEY_BUFFER[tail];
+            BUF_TAIL = (tail + 1) % BUF_SIZE;
             Some(ch)
         }
     }
@@ -253,7 +330,8 @@ fn scancode_to_ascii(scancode: u8, shift: bool, caps: bool) -> Option<u8> {
     //                     0  1  2345678901234  5  6789...
 
     // Shifted characters
-    let shifted: &[u8] = b"\0\x1B!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    let shifted: &[u8] =
+        b"\0\x1B!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
 
     if (scancode as usize) >= normal.len() {
         // Handle special keys
@@ -293,5 +371,26 @@ fn scancode_to_ascii(scancode: u8, shift: bool, caps: bool) -> Option<u8> {
         None
     } else {
         Some(ch)
+    }
+}
+
+// Nested interrupt masking is safe on the current single-CPU input path.
+struct InputGuard(u64);
+impl InputGuard {
+    fn new() -> Self {
+        let flags: u64;
+        unsafe {
+            core::arch::asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        Self(flags)
+    }
+}
+impl Drop for InputGuard {
+    fn drop(&mut self) {
+        if self.0 & 0x200 != 0 {
+            unsafe {
+                core::arch::asm!("sti");
+            }
+        }
     }
 }

@@ -1,0 +1,41 @@
+name: Hardware compatibility report
+description: Report a VeyOS boot or device test on hardware you are allowed to use
+title: "[Hardware]: "
+labels: [hardware]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not attach or format internal disks. Remove serial numbers and other personal data. QEMU results are not bare-metal results."
+  - type: input
+    id: device
+    attributes:
+      label: Device/model and relevant revision
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: BIOS/UEFI and version
+    validations:
+      required: true
+  - type: textarea
+    id: boot
+    attributes:
+      label: Boot media and configuration
+      description: VeyOS commit/release, boot path, device settings, and test steps.
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Outcome
+      options: [PASS, FAIL, SKIP, NOT VERIFIED]
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and limitations
+      description: Logs, exact observed behavior, and what was not tested.
+    validations:
+      required: true

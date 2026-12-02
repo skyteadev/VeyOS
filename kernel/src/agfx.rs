@@ -1,30 +1,3 @@
-// ============================================================================
-// AMoonOS - AGfx (Graphics Mode Driver)
-// ============================================================================
-// VGA Mode 13h: 320x200 pixels, 256 colors
-// Direct framebuffer at 0xA0000
-//
-// Features:
-//   - Set/get pixel
-//   - Lines (horizontal, vertical, diagonal)
-//   - Rectangles (outline + filled)
-//   - Circles (outline + filled)
-//   - Bitmap text rendering (built-in 8x8 font)
-//   - Screen clear with color
-//   - Back to text mode
-//
-// Commands in graphics mode:
-//   Arrow keys  - Move cursor
-//   1-9         - Change color
-//   Space       - Draw pixel at cursor
-//   D           - Run demo scene
-//   F           - Fill rectangle demo
-//   C           - Clear screen (black)
-//   T           - Text rendering demo
-//   M           - Moon drawing!
-//   Q / ESC     - Exit to text mode
-// ============================================================================
-
 use crate::port::{inb, outb};
 
 pub const SCREEN_W: usize = 320;
@@ -62,11 +35,15 @@ static mut FONT_BACKUP: [u8; 8192] = [0; 8192];
 /// Switch to VGA Mode 13h (320x200, 256 colors)
 pub fn enter_mode13h() {
     if gop_info().is_some() {
-        unsafe { GOP_BACKEND = true; }
+        unsafe {
+            GOP_BACKEND = true;
+        }
         return;
     }
 
-    unsafe { GOP_BACKEND = false; }
+    unsafe {
+        GOP_BACKEND = false;
+    }
     unsafe {
         save_vga_font();
         set_mode_13h_registers();
@@ -76,7 +53,9 @@ pub fn enter_mode13h() {
 /// Switch back to VGA text mode (80x25)
 pub fn enter_text_mode() {
     if unsafe { GOP_BACKEND } {
-        unsafe { GOP_BACKEND = false; }
+        unsafe {
+            GOP_BACKEND = false;
+        }
         return;
     }
 
@@ -86,21 +65,37 @@ pub fn enter_text_mode() {
     }
 }
 
+static mut GFX_FB_INFO: crate::boot_info::FramebufferInfo =
+    crate::boot_info::FramebufferInfo::empty();
+
+pub fn init(fb_info: &crate::boot_info::FramebufferInfo, mapped_base: Option<u64>) {
+    unsafe {
+        GFX_FB_INFO = *fb_info;
+        // Reuse the validated cache-disabled mapping created by G0. Keep the
+        // physical boot address out of later graphics drawing paths.
+        if let Some(mapped) = mapped_base {
+            GFX_FB_INFO.base = mapped;
+        } else {
+            GFX_FB_INFO = crate::boot_info::FramebufferInfo::empty();
+        }
+    }
+}
+
 fn gop_info() -> Option<(u64, usize, usize, usize, u32)> {
-    let fb_base = unsafe { *(0x04E0 as *const u64) };
-    if fb_base <= 0x0010_0000 {
+    let fb_info = unsafe { GFX_FB_INFO };
+    if !fb_info.is_gop() {
         return None;
     }
 
-    let width = unsafe { *(0x04E8 as *const u32) } as usize;
-    let height = unsafe { *(0x04EC as *const u32) } as usize;
-    let stride = unsafe { *(0x04F0 as *const u32) } as usize;
-    let pf = unsafe { *(0x04F4 as *const u32) };
+    let width = fb_info.width as usize;
+    let height = fb_info.height as usize;
+    let stride = fb_info.stride as usize;
+    let pf = fb_info.pixel_format;
 
     if width == 0 || height == 0 || stride == 0 {
         None
     } else {
-        Some((fb_base, width, height, stride, pf))
+        Some((fb_info.base, width, height, stride, pf))
     }
 }
 
@@ -144,7 +139,9 @@ fn put_gop_pixel(x: usize, y: usize, color: u8) {
         for dx in 0..scale {
             let px = x0 + dx;
             if px < width {
-                unsafe { *fb.add(py * stride + px) = pixel; }
+                unsafe {
+                    *fb.add(py * stride + px) = pixel;
+                }
             }
         }
     }
@@ -153,49 +150,69 @@ fn put_gop_pixel(x: usize, y: usize, color: u8) {
 /// Save VGA font from plane 2 before entering graphics mode
 unsafe fn save_vga_font() {
     // Temporarily set up for reading plane 2
-    outb(0x3C4, 0x04); outb(0x3C5, 0x06); // Seq: sequential (disable chain-4/odd-even)
-    outb(0x3CE, 0x04); outb(0x3CF, 0x02); // GC read map: plane 2
-    outb(0x3CE, 0x05); outb(0x3CF, 0x00); // GC mode: read mode 0
-    outb(0x3CE, 0x06); outb(0x3CF, 0x04); // GC misc: A000-AFFF, no odd/even
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x06); // Seq: sequential (disable chain-4/odd-even)
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x02); // GC read map: plane 2
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x00); // GC mode: read mode 0
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x04); // GC misc: A000-AFFF, no odd/even
 
     let src = 0xA0000 as *const u8;
-    for i in 0..8192 {
-        FONT_BACKUP[i] = *src.add(i);
+    for (i, slot) in FONT_BACKUP.iter_mut().enumerate() {
+        *slot = *src.add(i);
     }
 
     // Restore text mode sequencer/GC settings
-    outb(0x3C4, 0x04); outb(0x3C5, 0x02);
-    outb(0x3CE, 0x04); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x05); outb(0x3CF, 0x10);
-    outb(0x3CE, 0x06); outb(0x3CF, 0x0E);
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x02);
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x00);
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x10);
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x0E);
 }
 
 /// Restore VGA font to plane 2 after leaving graphics mode
 unsafe fn restore_vga_font() {
     // Set up for writing to plane 2 only
-    outb(0x3C4, 0x02); outb(0x3C5, 0x04); // Seq map mask: plane 2 only
-    outb(0x3C4, 0x04); outb(0x3C5, 0x06); // Seq: sequential mode
-    outb(0x3CE, 0x04); outb(0x3CF, 0x02); // GC read map: plane 2
-    outb(0x3CE, 0x05); outb(0x3CF, 0x00); // GC mode: write mode 0
-    outb(0x3CE, 0x06); outb(0x3CF, 0x04); // GC misc: A000-AFFF, no odd/even
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x04); // Seq map mask: plane 2 only
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x06); // Seq: sequential mode
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x02); // GC read map: plane 2
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x00); // GC mode: write mode 0
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x04); // GC misc: A000-AFFF, no odd/even
 
     let dst = 0xA0000 as *mut u8;
-    for i in 0..8192 {
-        *dst.add(i) = FONT_BACKUP[i];
+    for (i, &byte) in FONT_BACKUP.iter().enumerate() {
+        *dst.add(i) = byte;
     }
 
     // Restore normal text mode access
-    outb(0x3C4, 0x02); outb(0x3C5, 0x03);
-    outb(0x3C4, 0x04); outb(0x3C5, 0x02);
-    outb(0x3CE, 0x04); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x05); outb(0x3CF, 0x10);
-    outb(0x3CE, 0x06); outb(0x3CF, 0x0E);
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x03);
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x02);
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x00);
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x10);
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x0E);
 }
 
 /// Clear screen with a color
 pub fn clear(color: u8) {
-    for i in 0..(SCREEN_W * SCREEN_H) {
-        unsafe { GFX_BUFFER[i] = color; }
+    unsafe {
+        for pixel in GFX_BUFFER.iter_mut() {
+            *pixel = color;
+        }
     }
 
     if unsafe { GOP_BACKEND } {
@@ -205,7 +222,9 @@ pub fn clear(color: u8) {
                 let fb = fb_base as *mut u32;
                 for y in 0..height {
                     for x in 0..stride {
-                        unsafe { *fb.add(y * stride + x) = pixel; }
+                        unsafe {
+                            *fb.add(y * stride + x) = pixel;
+                        }
                     }
                 }
             }
@@ -221,7 +240,9 @@ pub fn clear(color: u8) {
 
     let fb = FB_ADDR as *mut u8;
     for i in 0..(SCREEN_W * SCREEN_H) {
-        unsafe { *fb.add(i) = color; }
+        unsafe {
+            *fb.add(i) = color;
+        }
     }
 }
 
@@ -229,7 +250,9 @@ pub fn clear(color: u8) {
 #[inline]
 pub fn put_pixel(x: usize, y: usize, color: u8) {
     if x < SCREEN_W && y < SCREEN_H {
-        unsafe { GFX_BUFFER[y * SCREEN_W + x] = color; }
+        unsafe {
+            GFX_BUFFER[y * SCREEN_W + x] = color;
+        }
         if unsafe { GOP_BACKEND } {
             put_gop_pixel(x, y, color);
             return;
@@ -280,15 +303,21 @@ pub fn line(x0: isize, y0: isize, x1: isize, y1: isize, color: u8) {
         if x >= 0 && y >= 0 {
             put_pixel(x as usize, y as usize, color);
         }
-        if x == x1 && y == y1 { break; }
+        if x == x1 && y == y1 {
+            break;
+        }
         let e2 = 2 * err;
         if e2 >= dy {
-            if x == x1 { break; }
+            if x == x1 {
+                break;
+            }
             err += dy;
             x += sx;
         }
         if e2 <= dx {
-            if y == y1 { break; }
+            if y == y1 {
+                break;
+            }
             err += dx;
             y += sy;
         }
@@ -358,14 +387,15 @@ fn put_pixel_signed(x: isize, y: isize, color: u8) {
 pub fn draw_char(x: usize, y: usize, ch: u8, color: u8) {
     let mut c = ch;
     // Map lowercase to uppercase (we only have glyphs for 32-95)
-    if c >= b'a' && c <= b'z' {
-        c = c - 32; // a->A, b->B, etc.
+    if c.is_ascii_lowercase() {
+        c -= 32; // a->A, b->B, etc.
     }
-    if c < 32 || c > 95 { return; }
+    if !(32..=95).contains(&c) {
+        return;
+    }
     let idx = (c - 32) as usize;
     let glyph = &FONT_8X8[idx * 8..idx * 8 + 8];
-    for row in 0..8 {
-        let bits = glyph[row];
+    for (row, &bits) in glyph.iter().enumerate().take(8) {
         for col in 0..8 {
             if bits & (0x80 >> col) != 0 {
                 put_pixel(x + col, y + row, color);
@@ -384,14 +414,11 @@ pub fn draw_string(x: usize, y: usize, s: &[u8], color: u8) {
         }
         draw_char(cx, y, ch, color);
         cx += 8;
-        if cx + 8 > SCREEN_W { break; }
+        if cx + 8 > SCREEN_W {
+            break;
+        }
     }
 }
-
-// ============================================================================
-// VGA Register Programming (Mode 13h)
-// ============================================================================
-// This bypasses BIOS and directly programs VGA hardware registers.
 
 unsafe fn set_mode_13h_registers() {
     // Full Mode 13h register dump from real VGA BIOS
@@ -399,12 +426,18 @@ unsafe fn set_mode_13h_registers() {
     outb(0x3C2, 0x63);
 
     // Sequencer: reset, then program
-    outb(0x3C4, 0x00); outb(0x3C5, 0x01); // Sync reset
-    outb(0x3C4, 0x01); outb(0x3C5, 0x01); // 8 dot clock
-    outb(0x3C4, 0x02); outb(0x3C5, 0x0F); // All planes
-    outb(0x3C4, 0x03); outb(0x3C5, 0x00); // No char map
-    outb(0x3C4, 0x04); outb(0x3C5, 0x0E); // Chain-4 mode
-    outb(0x3C4, 0x00); outb(0x3C5, 0x03); // End reset
+    outb(0x3C4, 0x00);
+    outb(0x3C5, 0x01); // Sync reset
+    outb(0x3C4, 0x01);
+    outb(0x3C5, 0x01); // 8 dot clock
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x0F); // All planes
+    outb(0x3C4, 0x03);
+    outb(0x3C5, 0x00); // No char map
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x0E); // Chain-4 mode
+    outb(0x3C4, 0x00);
+    outb(0x3C5, 0x03); // End reset
 
     // Unlock CRTC
     outb(0x3D4, 0x11);
@@ -413,10 +446,8 @@ unsafe fn set_mode_13h_registers() {
 
     // CRTC registers - exact Mode 13h values
     let crtc: [u8; 25] = [
-        0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0xBF, 0x1F,
-        0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x9C, 0x0E, 0x8F, 0x28, 0x40, 0x96, 0xB9, 0xA3,
-        0xFF,
+        0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0xBF, 0x1F, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x9C, 0x0E, 0x8F, 0x28, 0x40, 0x96, 0xB9, 0xA3, 0xFF,
     ];
     for (i, val) in crtc.iter().enumerate() {
         outb(0x3D4, i as u8);
@@ -424,9 +455,7 @@ unsafe fn set_mode_13h_registers() {
     }
 
     // Graphics Controller
-    let gc: [u8; 9] = [
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF,
-    ];
+    let gc: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF];
     for (i, val) in gc.iter().enumerate() {
         outb(0x3CE, i as u8);
         outb(0x3CF, *val);
@@ -435,9 +464,8 @@ unsafe fn set_mode_13h_registers() {
     // Attribute Controller
     let _ = inb(0x3DA); // Reset AC flip-flop
     let ac: [u8; 21] = [
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
-        0x41, 0x00, 0x0F, 0x00, 0x00,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+        0x0F, 0x41, 0x00, 0x0F, 0x00, 0x00,
     ];
     for (i, val) in ac.iter().enumerate() {
         let _ = inb(0x3DA); // Reset flip-flop each time
@@ -457,7 +485,11 @@ unsafe fn set_text_mode_registers() {
 
     // Sequencer
     let seq_data: [(u8, u8); 5] = [
-        (0x00, 0x03), (0x01, 0x00), (0x02, 0x03), (0x03, 0x00), (0x04, 0x02),
+        (0x00, 0x03),
+        (0x01, 0x00),
+        (0x02, 0x03),
+        (0x03, 0x00),
+        (0x04, 0x02),
     ];
     for (idx, val) in seq_data.iter() {
         outb(0x3C4, *idx);
@@ -474,12 +506,30 @@ unsafe fn set_text_mode_registers() {
 
     // CRTC for 80x25 text
     let crtc_data: [(u8, u8); 25] = [
-        (0x00, 0x5F), (0x01, 0x4F), (0x02, 0x50), (0x03, 0x82),
-        (0x04, 0x55), (0x05, 0x81), (0x06, 0xBF), (0x07, 0x1F),
-        (0x08, 0x00), (0x09, 0x4F), (0x0A, 0x0D), (0x0B, 0x0E),
-        (0x0C, 0x00), (0x0D, 0x00), (0x0E, 0x00), (0x0F, 0x00),
-        (0x10, 0x9C), (0x11, 0x8E), (0x12, 0x8F), (0x13, 0x28),
-        (0x14, 0x1F), (0x15, 0x96), (0x16, 0xB9), (0x17, 0xA3),
+        (0x00, 0x5F),
+        (0x01, 0x4F),
+        (0x02, 0x50),
+        (0x03, 0x82),
+        (0x04, 0x55),
+        (0x05, 0x81),
+        (0x06, 0xBF),
+        (0x07, 0x1F),
+        (0x08, 0x00),
+        (0x09, 0x4F),
+        (0x0A, 0x0D),
+        (0x0B, 0x0E),
+        (0x0C, 0x00),
+        (0x0D, 0x00),
+        (0x0E, 0x00),
+        (0x0F, 0x00),
+        (0x10, 0x9C),
+        (0x11, 0x8E),
+        (0x12, 0x8F),
+        (0x13, 0x28),
+        (0x14, 0x1F),
+        (0x15, 0x96),
+        (0x16, 0xB9),
+        (0x17, 0xA3),
         (0x18, 0xFF),
     ];
     for (idx, val) in crtc_data.iter() {
@@ -489,8 +539,14 @@ unsafe fn set_text_mode_registers() {
 
     // Graphics Controller
     let gc_data: [(u8, u8); 9] = [
-        (0x00, 0x00), (0x01, 0x00), (0x02, 0x00), (0x03, 0x00),
-        (0x04, 0x00), (0x05, 0x10), (0x06, 0x0E), (0x07, 0x00),
+        (0x00, 0x00),
+        (0x01, 0x00),
+        (0x02, 0x00),
+        (0x03, 0x00),
+        (0x04, 0x00),
+        (0x05, 0x10),
+        (0x06, 0x0E),
+        (0x07, 0x00),
         (0x08, 0xFF),
     ];
     for (idx, val) in gc_data.iter() {
@@ -501,9 +557,8 @@ unsafe fn set_text_mode_registers() {
     // Attribute Controller
     let _ = inb(0x3DA);
     let ac_data: [u8; 21] = [
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07,
-        0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F,
-        0x0C, 0x00, 0x0F, 0x08, 0x00,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E,
+        0x3F, 0x0C, 0x00, 0x0F, 0x08, 0x00,
     ];
     for (i, val) in ac_data.iter().enumerate() {
         let _ = inb(0x3DA);
@@ -515,18 +570,28 @@ unsafe fn set_text_mode_registers() {
 
     // Restore VGA font by reloading text mode font
     // (The font data in plane 2 should still be intact)
-    outb(0x3C4, 0x02); outb(0x3C5, 0x04); // Map mask = plane 2
-    outb(0x3C4, 0x04); outb(0x3C5, 0x06); // Memory mode
-    outb(0x3CE, 0x04); outb(0x3CF, 0x02); // Read map = plane 2
-    outb(0x3CE, 0x05); outb(0x3CF, 0x00); // Mode register
-    outb(0x3CE, 0x06); outb(0x3CF, 0x0C); // Misc register
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x04); // Map mask = plane 2
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x06); // Memory mode
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x02); // Read map = plane 2
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x00); // Mode register
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x0C); // Misc register
 
     // Reset to normal text mode access
-    outb(0x3C4, 0x02); outb(0x3C5, 0x03);
-    outb(0x3C4, 0x04); outb(0x3C5, 0x02);
-    outb(0x3CE, 0x04); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x05); outb(0x3CF, 0x10);
-    outb(0x3CE, 0x06); outb(0x3CF, 0x0E);
+    outb(0x3C4, 0x02);
+    outb(0x3C5, 0x03);
+    outb(0x3C4, 0x04);
+    outb(0x3C5, 0x02);
+    outb(0x3CE, 0x04);
+    outb(0x3CF, 0x00);
+    outb(0x3CE, 0x05);
+    outb(0x3CF, 0x10);
+    outb(0x3CE, 0x06);
+    outb(0x3CF, 0x0E);
 }
 
 /// Set default 16-color palette (CGA compatible)
@@ -535,22 +600,22 @@ unsafe fn set_default_palette() {
 
     // Standard 16 CGA colors (R, G, B values 0-63)
     let palette: [(u8, u8, u8); 16] = [
-        (0,  0,  0 ),  // 0  Black
-        (0,  0,  42),  // 1  Blue
-        (0,  42, 0 ),  // 2  Green
-        (0,  42, 42),  // 3  Cyan
-        (42, 0,  0 ),  // 4  Red
-        (42, 0,  42),  // 5  Magenta
-        (42, 21, 0 ),  // 6  Brown
-        (42, 42, 42),  // 7  Light Gray
-        (21, 21, 21),  // 8  Dark Gray
-        (21, 21, 63),  // 9  Light Blue
-        (21, 63, 21),  // 10 Light Green
-        (21, 63, 63),  // 11 Light Cyan
-        (63, 21, 21),  // 12 Light Red
-        (63, 21, 63),  // 13 Pink
-        (63, 63, 21),  // 14 Yellow
-        (63, 63, 63),  // 15 White
+        (0, 0, 0),    // 0  Black
+        (0, 0, 42),   // 1  Blue
+        (0, 42, 0),   // 2  Green
+        (0, 42, 42),  // 3  Cyan
+        (42, 0, 0),   // 4  Red
+        (42, 0, 42),  // 5  Magenta
+        (42, 21, 0),  // 6  Brown
+        (42, 42, 42), // 7  Light Gray
+        (21, 21, 21), // 8  Dark Gray
+        (21, 21, 63), // 9  Light Blue
+        (21, 63, 21), // 10 Light Green
+        (21, 63, 63), // 11 Light Cyan
+        (63, 21, 21), // 12 Light Red
+        (63, 21, 63), // 13 Pink
+        (63, 63, 21), // 14 Yellow
+        (63, 63, 63), // 15 White
     ];
 
     for (r, g, b) in palette.iter() {
@@ -563,16 +628,12 @@ unsafe fn set_default_palette() {
     for i in 16u8..=255 {
         let r = ((i as u16 - 16) * 63 / 239) as u8;
         let g = (((255 - i) as u16) * 63 / 239) as u8;
-        let b = ((((i as u16).wrapping_mul(3)) % 64)) as u8;
+        let b = ((i as u16).wrapping_mul(3) % 64) as u8;
         outb(0x3C9, r);
         outb(0x3C9, g);
         outb(0x3C9, b);
     }
 }
-
-// ============================================================================
-// Interactive Graphics Mode
-// ============================================================================
 
 /// Launch interactive graphics mode
 pub fn run_interactive() {
@@ -580,13 +641,13 @@ pub fn run_interactive() {
     clear(0); // Black background
 
     // Draw welcome
-    draw_string(80, 8, b"AGfx - AMoonOS Graphics", 14);
+    draw_string(80, 8, b"AGfx - VeyOS Graphics", 14);
     draw_string(60, 20, b"Arrows=Move Space=Draw Q=Quit", 7);
     draw_string(88, 30, b"D=Demo M=Moon T=Text", 7);
 
     let mut cx: usize = 160; // Cursor X
     let mut cy: usize = 100; // Cursor Y
-    let mut color: u8 = 15;  // Current color (white)
+    let mut color: u8 = 15; // Current color (white)
     let mut prev_pixel: u8 = 0;
 
     // Draw initial cursor
@@ -595,23 +656,43 @@ pub fn run_interactive() {
     loop {
         // Poll keyboard
         let scancode = poll_key();
-        if scancode == 0 { continue; }
+        if scancode == 0 {
+            continue;
+        }
 
         // Erase cursor
         put_pixel(cx, cy, prev_pixel);
 
         match scancode {
-            0x01 | 0x10 => { // ESC or Q
+            0x01 | 0x10 => {
+                // ESC or Q
                 enter_text_mode();
                 return;
             }
 
-            0x48 => { if cy > 2 { cy -= 2; } }    // Up
-            0x50 => { if cy < SCREEN_H - 3 { cy += 2; } } // Down
-            0x4B => { if cx > 2 { cx -= 2; } }    // Left
-            0x4D => { if cx < SCREEN_W - 3 { cx += 2; } } // Right
+            0x48 => {
+                if cy > 2 {
+                    cy -= 2;
+                }
+            } // Up
+            0x50 => {
+                if cy < SCREEN_H - 3 {
+                    cy += 2;
+                }
+            } // Down
+            0x4B => {
+                if cx > 2 {
+                    cx -= 2;
+                }
+            } // Left
+            0x4D => {
+                if cx < SCREEN_W - 3 {
+                    cx += 2;
+                }
+            } // Right
 
-            0x39 => { // Space - draw pixel
+            0x39 => {
+                // Space - draw pixel
                 put_pixel(cx, cy, color);
                 // Also draw a small dot for visibility
                 put_pixel(cx + 1, cy, color);
@@ -630,24 +711,29 @@ pub fn run_interactive() {
             0x09 => color = 15, // 8 = White
             0x0A => color = 10, // 9 = Light Green
 
-            0x2E => { // C = clear
+            0x2E => {
+                // C = clear
                 clear(0);
                 draw_string(4, 4, b"Cleared!", 7);
             }
 
-            0x20 => { // D = demo scene
+            0x20 => {
+                // D = demo scene
                 draw_demo();
             }
 
-            0x32 => { // M = moon
+            0x32 => {
+                // M = moon
                 draw_moon();
             }
 
-            0x14 => { // T = text demo
+            0x14 => {
+                // T = text demo
                 draw_text_demo();
             }
 
-            0x21 => { // F = fill demo
+            0x21 => {
+                // F = fill demo
                 draw_fill_demo();
             }
 
@@ -663,10 +749,18 @@ pub fn run_interactive() {
 /// Draw cursor crosshair
 fn draw_cursor(x: usize, y: usize, color: u8) {
     put_pixel(x, y, color);
-    if x > 0 { put_pixel(x - 1, y, color); }
-    if x < SCREEN_W - 1 { put_pixel(x + 1, y, color); }
-    if y > 0 { put_pixel(x, y - 1, color); }
-    if y < SCREEN_H - 1 { put_pixel(x, y + 1, color); }
+    if x > 0 {
+        put_pixel(x - 1, y, color);
+    }
+    if x < SCREEN_W - 1 {
+        put_pixel(x + 1, y, color);
+    }
+    if y > 0 {
+        put_pixel(x, y - 1, color);
+    }
+    if y < SCREEN_H - 1 {
+        put_pixel(x, y + 1, color);
+    }
 }
 
 /// Poll keyboard for a scancode (returns 0 if none)
@@ -675,7 +769,8 @@ fn poll_key() -> u8 {
         let status = inb(0x64);
         if status & 1 != 0 {
             let code = inb(0x60);
-            if code & 0x80 == 0 { // Key press only
+            if code & 0x80 == 0 {
+                // Key press only
                 return code;
             }
         }
@@ -691,9 +786,9 @@ fn draw_demo() {
     draw_string(84, 4, b"AGfx Demo Scene", 14);
 
     // Filled rectangles
-    fill_rect(10, 25, 60, 40, 1);   // Blue
-    fill_rect(20, 35, 60, 40, 9);   // Light blue
-    fill_rect(30, 45, 60, 40, 3);   // Cyan
+    fill_rect(10, 25, 60, 40, 1); // Blue
+    fill_rect(20, 35, 60, 40, 9); // Light blue
+    fill_rect(30, 45, 60, 40, 3); // Cyan
 
     // Outlined rectangles
     rect(110, 25, 80, 60, 4);
@@ -701,9 +796,9 @@ fn draw_demo() {
     rect(120, 35, 60, 40, 14);
 
     // Circles
-    fill_circle(260, 55, 30, 2);    // Green filled
-    circle(260, 55, 35, 10);        // Light green outline
-    circle(260, 55, 40, 7);         // Gray outline
+    fill_circle(260, 55, 30, 2); // Green filled
+    circle(260, 55, 35, 10); // Light green outline
+    circle(260, 55, 40, 7); // Gray outline
 
     // Lines - star pattern
     for i in 0..12 {
@@ -739,10 +834,10 @@ fn draw_moon() {
     }
 
     // Moon - large filled circle
-    fill_circle(160, 90, 50, 14);     // Yellow moon
+    fill_circle(160, 90, 50, 14); // Yellow moon
 
     // Craters (darker circles on the moon)
-    fill_circle(145, 75, 8, 6);       // Brown crater
+    fill_circle(145, 75, 8, 6); // Brown crater
     fill_circle(175, 85, 6, 6);
     fill_circle(155, 100, 10, 6);
     fill_circle(170, 70, 4, 6);
@@ -758,7 +853,7 @@ fn draw_moon() {
 
     // Text
     draw_string(96, 160, b"The moon rises.", 14);
-    draw_string(76, 175, b"AMoonOS Graphics Mode", 7);
+    draw_string(76, 175, b"VeyOS Graphics Mode", 7);
     draw_string(108, 190, b"Press any key", 8);
 }
 
@@ -778,12 +873,12 @@ fn draw_text_demo() {
         draw_char(x + 4, 95, b'0' + (i % 10), 15);
     }
 
-    draw_string(8, 115, b"AMoonOS v0.1.0", 11);
-    draw_string(8, 130, b"ACom Compiler + AMoon VM", 13);
+    draw_string(8, 115, b"VeyOS v0.1.0", 11);
+    draw_string(8, 130, b"VeyOS Bare-Metal Kernel", 13);
     draw_string(8, 145, b"ATask System Monitor", 9);
     draw_string(8, 160, b"AGfx Graphics Engine", 14);
 
-    draw_string(76, 185, b"The moon rises.", 14);
+    draw_string(76, 185, b"VeyOS 64-bit System.", 14);
 }
 
 /// Fill rectangle demo
@@ -800,80 +895,42 @@ fn draw_fill_demo() {
     draw_string(100, 185, b"Fill Demo", 14);
 }
 
-// ============================================================================
-// Built-in 8x8 Font (ASCII 32-127)
-// ============================================================================
-// Each character is 8 bytes, each byte = one row of 8 pixels (MSB = left)
-
+// Built-in 8x8 font (ASCII 32-127): 8 bytes per character, 1 byte per row (MSB = left)
 #[rustfmt::skip]
 static FONT_8X8: [u8; 512] = [
-    // Space (32)
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    // ! (33)
     0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x18, 0x00,
-    // " (34)
     0x6C, 0x6C, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00,
-    // # (35)
     0x6C, 0x6C, 0xFE, 0x6C, 0xFE, 0x6C, 0x6C, 0x00,
-    // $ (36)
     0x18, 0x7E, 0xC0, 0x7C, 0x06, 0xFC, 0x18, 0x00,
-    // % (37)
     0x00, 0xC6, 0xCC, 0x18, 0x30, 0x66, 0xC6, 0x00,
-    // & (38)
     0x38, 0x6C, 0x38, 0x76, 0xDC, 0xCC, 0x76, 0x00,
-    // ' (39)
     0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00,
-    // ( (40)
     0x0C, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0C, 0x00,
-    // ) (41)
     0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x18, 0x30, 0x00,
-    // * (42)
     0x00, 0x66, 0x3C, 0xFF, 0x3C, 0x66, 0x00, 0x00,
-    // + (43)
     0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00,
-    // , (44)
     0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30,
-    // - (45)
     0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00,
-    // . (46)
     0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00,
-    // / (47)
     0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x80, 0x00,
-    // 0 (48)
     0x7C, 0xC6, 0xCE, 0xDE, 0xF6, 0xE6, 0x7C, 0x00,
-    // 1 (49)
     0x18, 0x38, 0x78, 0x18, 0x18, 0x18, 0x7E, 0x00,
-    // 2 (50)
     0x7C, 0xC6, 0x06, 0x1C, 0x70, 0xC6, 0xFE, 0x00,
-    // 3 (51)
     0x7C, 0xC6, 0x06, 0x3C, 0x06, 0xC6, 0x7C, 0x00,
-    // 4 (52)
     0x1C, 0x3C, 0x6C, 0xCC, 0xFE, 0x0C, 0x1E, 0x00,
-    // 5 (53)
     0xFE, 0xC0, 0xFC, 0x06, 0x06, 0xC6, 0x7C, 0x00,
-    // 6 (54)
     0x38, 0x60, 0xC0, 0xFC, 0xC6, 0xC6, 0x7C, 0x00,
-    // 7 (55)
     0xFE, 0xC6, 0x0C, 0x18, 0x30, 0x30, 0x30, 0x00,
-    // 8 (56)
     0x7C, 0xC6, 0xC6, 0x7C, 0xC6, 0xC6, 0x7C, 0x00,
-    // 9 (57)
     0x7C, 0xC6, 0xC6, 0x7E, 0x06, 0x0C, 0x78, 0x00,
-    // : (58)
     0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x00,
-    // ; (59)
     0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x30,
-    // < (60)
     0x0C, 0x18, 0x30, 0x60, 0x30, 0x18, 0x0C, 0x00,
-    // = (61)
     0x00, 0x00, 0x7E, 0x00, 0x7E, 0x00, 0x00, 0x00,
-    // > (62)
     0x60, 0x30, 0x18, 0x0C, 0x18, 0x30, 0x60, 0x00,
-    // ? (63)
     0x7C, 0xC6, 0x0C, 0x18, 0x18, 0x00, 0x18, 0x00,
-    // @ (64)
     0x7C, 0xC6, 0xDE, 0xDE, 0xDC, 0xC0, 0x7C, 0x00,
-    // A-Z (65-90)
     0x38, 0x6C, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0x00,
     0xFC, 0x66, 0x66, 0x7C, 0x66, 0x66, 0xFC, 0x00,
     0x3C, 0x66, 0xC0, 0xC0, 0xC0, 0x66, 0x3C, 0x00,
@@ -900,14 +957,9 @@ static FONT_8X8: [u8; 512] = [
     0xC6, 0x6C, 0x38, 0x38, 0x6C, 0xC6, 0xC6, 0x00,
     0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x3C, 0x00,
     0xFE, 0xC6, 0x8C, 0x18, 0x32, 0x66, 0xFE, 0x00,
-    // [ (91)
     0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00,
-    // \ (92)
     0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x02, 0x00,
-    // ] (93)
     0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00,
-    // ^ (94)
     0x10, 0x38, 0x6C, 0xC6, 0x00, 0x00, 0x00, 0x00,
-    // _ (95)
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF,
 ];
