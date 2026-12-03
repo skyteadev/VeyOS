@@ -72,7 +72,7 @@ def qemu_args(firmware, serial, sock):
             f"name=opt/veyos/compat.elf,file={FIXTURE}", "-no-reboot", "-no-shutdown"]
     if firmware == "BIOS":
         return args + ["-drive", f"format=raw,file={BIOS},index=0,media=disk,snapshot=on"]
-    return args + ["-bios", OVMF, "-cdrom", str(ISO)]
+    return args + ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(ISO)]
 
 
 SERIAL.write_bytes(b"")

@@ -62,7 +62,7 @@ def boot(name, uefi, expected_marker):
             f"name=opt/veyos/m16-disposable,file={TOKEN}", "-fw_cfg",
             f"name=opt/veyos/compat.elf,file={FIXTURE}", "-no-reboot", "-no-shutdown"]
     if uefi:
-        args += ["-bios", "/usr/share/edk2/x64/OVMF.4m.fd", "-cdrom", str(ISO)]
+        args += ["-bios", "/usr/share/edk2/x64/OVMF.4m.fd", "-boot", "order=d", "-cdrom", str(ISO)]
     else:
         args += ["-drive", f"format=raw,file={BIOS_IMAGE},index=0,media=disk,snapshot=on"]
     log.write_bytes(b"")

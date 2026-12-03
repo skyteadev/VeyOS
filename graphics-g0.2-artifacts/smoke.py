@@ -28,7 +28,7 @@ def test_case(name, firmware, accelerator="tcg,thread=multi", xhci=True, vcpu=1)
     if firmware == "bios":
         cmd += ["-drive", "format=raw,file=build/veyos.img,index=0,media=disk,snapshot=on"]
     else:
-        cmd += ["-bios", OVMF, "-cdrom", "build/veyos.iso"]
+        cmd += ["-bios", OVMF, "-boot", "order=d", "-cdrom", "build/veyos.iso"]
     if xhci:
         cmd += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"]
 

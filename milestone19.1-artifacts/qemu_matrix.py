@@ -84,7 +84,7 @@ def run_case(firmware: str, cpus: int, *, disabled=False, gpu=False, sata=False,
     if firmware == "bios":
         command += ["-drive", f"format=raw,file={BIOS},snapshot=on"]
     else:
-        command += ["-bios", OVMF, "-cdrom", str(UEFI)]
+        command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(UEFI)]
     if disabled:
         command += ["-fw_cfg", "name=opt/veyos/smp-mode,string=off"]
     if gpu:

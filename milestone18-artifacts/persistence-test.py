@@ -61,7 +61,7 @@ def boot(name, firmware, disk, expected_marker):
             f"name=opt/veyos/m16-disposable,file={TOKEN}", "-fw_cfg",
             f"name=opt/veyos/compat.elf,file={FIXTURE}", "-no-reboot", "-no-shutdown"]
     if firmware == "UEFI":
-        args += ["-bios", str(OVMF), "-cdrom", str(ISO)]
+        args += ["-bios", str(OVMF), "-boot", "order=d", "-cdrom", str(ISO)]
     else:
         args += ["-drive", f"format=raw,file={BIOS},index=0,media=disk,snapshot=on"]
     with qemu_log.open("w") as stderr:

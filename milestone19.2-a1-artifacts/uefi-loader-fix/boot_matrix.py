@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "milestone19.2-a1-artifacts" / "uefi-loader-fix"
 MEDIA = ROOT / "milestone19.2-a1-artifacts" / "media"
 SERIAL = ART / "serial"
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
+OVMF = os.environ.get("OVMF", "/usr/share/edk2/x64/OVMF.4m.fd")
 QEMU = "qemu-system-x86_64"
 
 def main():
@@ -38,7 +38,7 @@ def main():
                 if firmware == "bios":
                     command += ["-drive", f"format=raw,file={MEDIA / 'veyos-bios.img'},snapshot=on"]
                 else:
-                    command += ["-bios", OVMF, "-cdrom", str(MEDIA / "veyos-uefi.iso")]
+                    command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(MEDIA / "veyos-uefi.iso")]
                 row = {"name": tag, "firmware": firmware, "accelerator": accel,
                        "vcpus": cpu_count, "cpu_model": "QEMU default", "command": command,
                        "serial_log": str(serial.relative_to(ROOT)), "status": "FAIL"}

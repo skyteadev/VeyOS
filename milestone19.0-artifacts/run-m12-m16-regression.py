@@ -21,7 +21,7 @@ for name in names:
  log.write_bytes(b'')
  args=['qemu-system-x86_64','-m','128M','-display','none','-serial',f'file:{log}','-qmp',f'unix:{sock},server=on,wait=off','-no-reboot','-no-shutdown','-d','guest_errors','-D',str(out/(name+'-debug.log'))]
  if name.startswith('bios'):args+=['-drive','format=raw,file=build/veyos.img,index=0,media=disk,snapshot=on']
- else:args+=['-bios','/usr/share/edk2/x64/OVMF.4m.fd','-cdrom','milestone19.0-artifacts/veyos-uefi.iso']
+ else:args+=['-bios','/usr/share/edk2/x64/OVMF.4m.fd','-boot','order=d','-cdrom','milestone19.0-artifacts/veyos-uefi.iso']
  if name.endswith('-max'):args+=['-cpu','max']
  nofile='nofile' in name
  fixture='compat-native' if 'native' in name else 'compat-test'

@@ -85,7 +85,7 @@ def run_case(firmware: str, vcpus: int, reset_test: bool = False) -> dict:
     if firmware == "bios":
         command += ["-drive", f"format=raw,file={BIOS_IMAGE},snapshot=on"]
     else:
-        command += ["-bios", OVMF, "-cdrom", str(UEFI_ISO)]
+        command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(UEFI_ISO)]
 
     row = {"name": name, "firmware": firmware, "vcpus": vcpus,
            "command": command, "serial_log": str(serial.relative_to(ROOT)),

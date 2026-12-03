@@ -26,7 +26,7 @@ def run(firmware, virtio):
     if firmware == "bios":
         cmd += ["-drive", "format=raw,file=build/veyos.img,index=0,media=disk,snapshot=on"]
     else:
-        cmd += ["-bios", OVMF, "-cdrom", "graphics-g1-artifacts/iso/veyos.iso"]
+        cmd += ["-bios", OVMF, "-boot", "order=d", "-cdrom", "graphics-g1-artifacts/iso/veyos.iso"]
     if virtio:
         cmd += ["-device", "virtio-gpu-pci,id=vgpu,disable-legacy=on,xres=1280,yres=720"]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,

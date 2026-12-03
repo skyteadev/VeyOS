@@ -132,6 +132,7 @@ run-uefi: iso
 	@echo "[QEMU] Launching VeyOS ISO with UEFI (OVMF)..."
 	$(QEMU) \
 		-bios $(OVMF) \
+		-boot order=d \
 		-cdrom $(ISO) \
 		-m 128M \
 		-monitor stdio
@@ -141,6 +142,7 @@ run-uefi-sata: iso $(TEST_DISK)
 	@echo "[QEMU] Launching VeyOS ISO with UEFI and AHCI SATA..."
 	$(QEMU) \
 		-bios $(OVMF) \
+		-boot order=d \
 		-cdrom $(ISO) \
 		-device ich9-ahci,id=ahci \
 		-drive id=sata0,file=$(TEST_DISK),if=none,format=raw \
