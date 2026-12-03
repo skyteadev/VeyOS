@@ -1,5 +1,6 @@
 import struct
 import unittest
+from pathlib import Path
 
 from bios_loader import (
     HEADER_MAGIC,
@@ -23,6 +24,19 @@ from bios_loader import (
 
 
 class BiosLoaderContractTests(unittest.TestCase):
+    def test_legacy_m19_builders_use_the_versioned_stage2_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        for relative in (
+            "milestone19.0-artifacts/build.py",
+            "milestone19.1-artifacts/build.py",
+        ):
+            source = (root / relative).read_text()
+            with self.subTest(builder=relative):
+                self.assertIn("bootloader/stage2.asm", source)
+                self.assertIn("tools/package_bios.py", source)
+                self.assertNotIn("589_824", source)
+                self.assertNotIn("image.truncate(1440 * 1024)", source)
+
     def test_sector_count_rounds_up_without_zero_or_overflow(self):
         self.assertEqual(image_sector_count(1), 1)
         self.assertEqual(image_sector_count(512), 1)
