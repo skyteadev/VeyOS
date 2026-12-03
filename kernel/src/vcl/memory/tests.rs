@@ -112,6 +112,11 @@ extern "C" fn worker() {
     crate::serial_write(b"[TEST:M13] ownership/copy/permissions/huge/isolation/reclaim PASS\r\n");
 }
 fn wait(pid: p::ProcessId, expected: i32) {
+    let actual = wait_for_exit(pid);
+    assert_eq!(actual, expected);
+}
+
+fn wait_for_exit(pid: p::ProcessId) -> i32 {
     let start = crate::vdba::timer::tick::tick_count();
     while !p::with_process(pid, |p| p.state == p::ProcessState::Zombie).unwrap() {
         assert!(
@@ -120,10 +125,11 @@ fn wait(pid: p::ProcessId, expected: i32) {
         );
         s::yield_current();
     }
-    assert_eq!(p::with_process(pid, |p| p.exit_code).unwrap(), expected);
+    let exit_code = p::with_process(pid, |p| p.exit_code).unwrap();
     p::reap_zombies();
     assert_eq!(p::get_current_pid().as_u64(), 1);
     assert!(t::with_thread(s::idle_tid(), |t| t.state != t::ThreadState::Dead).unwrap());
+    exit_code
 }
 pub fn run() {
     p::reap_zombies();
@@ -163,8 +169,25 @@ pub fn run() {
                 &[0x48, 0x8b, 0x00]
             });
             let pid = crate::vcl::exec::spawn_process("fault-test", &elf, &[], &[]).unwrap();
-            wait(pid, 128 + vector);
-            let expected = if vector == 13 {
+            let exit_code = wait_for_exit(pid);
+            let actual_vector = exit_code - 128;
+            if target == 0x800000000000 {
+                // A non-canonical data reference is #GP architecturally. Some
+                // TCG versions route this malformed user address through #PF;
+                // both outcomes must still be contained to this child. Check
+                // the vector-specific error code instead of requiring one
+                // emulator's exception choice.
+                assert!(actual_vector == 13 || actual_vector == 14);
+                let error = LAST_FAULT_ERROR.load(core::sync::atomic::Ordering::Relaxed);
+                if actual_vector == 13 {
+                    assert_eq!(error, 0);
+                } else {
+                    assert_eq!(error & 31, 4); // non-present user read
+                }
+            } else {
+                assert_eq!(actual_vector, vector);
+            }
+            let expected = if target == 0x800000000000 && actual_vector == 13 {
                 0
             } else if write {
                 7
