@@ -9,10 +9,11 @@ import sys
 import time
 
 ROOT = pathlib.Path.cwd()
+sys.path.insert(0, str(ROOT / "tools" / "ci"))
+from qemu_uefi import firmware_args
 OUT = ROOT / "graphics-g0.2-artifacts"
 SHOTS = OUT / "screenshots"
 SHOTS.mkdir(parents=True, exist_ok=True)
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
 
 
 def test_case(name, firmware, accelerator="tcg,thread=multi", xhci=True, vcpu=1):
@@ -28,7 +29,7 @@ def test_case(name, firmware, accelerator="tcg,thread=multi", xhci=True, vcpu=1)
     if firmware == "bios":
         cmd += ["-drive", "format=raw,file=build/veyos.img,index=0,media=disk,snapshot=on"]
     else:
-        cmd += ["-bios", OVMF, "-boot", "order=d", "-cdrom", "build/veyos.iso"]
+        cmd += firmware_args(name) + ["-boot", "order=d", "-cdrom", "build/veyos.iso"]
     if xhci:
         cmd += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"]
 

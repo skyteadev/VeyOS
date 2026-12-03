@@ -27,6 +27,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--media-dir", type=Path, default=ART / "media")
     parser.add_argument("--out-dir", type=Path, default=ART)
+    parser.add_argument("--kernel-elf", type=Path,
+                        default=Path("/tmp/veyos-m19.2-a1-target/x86_64-veyos/release/veyos-kernel"))
     parser.add_argument("--qemu", default=QEMU)
     args = parser.parse_args()
     media = args.media_dir.resolve()
@@ -34,7 +36,7 @@ def main():
     kernel_path = media / "kernel.bin"
     stage1 = media / "boot.bin"
     stage2 = media / "stage2.bin"
-    kernel_elf = media / "kernel.elf"
+    kernel_elf = args.kernel_elf.resolve()
     serial_dir = out / "serial"
     out.mkdir(parents=True, exist_ok=True)
     serial_dir.mkdir(parents=True, exist_ok=True)

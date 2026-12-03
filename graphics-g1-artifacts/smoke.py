@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bounded BIOS/UEFI shell tests with optional modern VirtIO-GPU."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 import json
 import pathlib
 import re
@@ -11,7 +15,6 @@ ROOT = pathlib.Path.cwd()
 OUT = ROOT / "graphics-g1-artifacts"
 SHOTS = OUT / "screenshots"
 SHOTS.mkdir(parents=True, exist_ok=True)
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
 
 
 def run(firmware, virtio):
@@ -26,7 +29,7 @@ def run(firmware, virtio):
     if firmware == "bios":
         cmd += ["-drive", "format=raw,file=build/veyos.img,index=0,media=disk,snapshot=on"]
     else:
-        cmd += ["-bios", OVMF, "-boot", "order=d", "-cdrom", "graphics-g1-artifacts/iso/veyos.iso"]
+        cmd += firmware_args(name) + ["-boot", "order=d", "-cdrom", "graphics-g1-artifacts/iso/veyos.iso"]
     if virtio:
         cmd += ["-device", "virtio-gpu-pci,id=vgpu,disable-legacy=on,xres=1280,yres=720"]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,

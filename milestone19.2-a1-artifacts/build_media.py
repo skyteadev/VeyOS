@@ -8,7 +8,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "milestone19.2-a1-artifacts"
 DEFAULT_KERNEL_ELF = Path("/tmp/veyos-m19.2-a1-target/x86_64-veyos/release/veyos-kernel")
 UEFI_EFI = ROOT / "uefi_loader/target/x86_64-unknown-uefi/release/uefi-loader.efi"
-OVMF = Path("/usr/share/edk2/x64/OVMF.4m.fd")
 
 def run(*args):
     subprocess.run([str(x) for x in args], cwd=ROOT, check=True)
@@ -20,7 +19,7 @@ def main():
     args = parser.parse_args()
     kernel_elf = args.kernel_elf.resolve()
     out = args.out_dir.resolve()
-    for p in (kernel_elf, UEFI_EFI, OVMF):
+    for p in (kernel_elf, UEFI_EFI):
         if not p.is_file():
             raise SystemExit(f"required build input missing: {p}")
     out.mkdir(parents=True, exist_ok=True)

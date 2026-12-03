@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bounded M19.1 worker-scheduler QEMU matrix; media are private and disks disposable."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 from pathlib import Path
 import hashlib
 import json
@@ -10,7 +14,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "milestone19.1-artifacts"
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
 BIOS = OUT / "veyos-bios.img"
 UEFI = OUT / "veyos-uefi.iso"
 
@@ -84,7 +87,7 @@ def run_case(firmware: str, cpus: int, *, disabled=False, gpu=False, sata=False,
     if firmware == "bios":
         command += ["-drive", f"format=raw,file={BIOS},snapshot=on"]
     else:
-        command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(UEFI)]
+        command += firmware_args(name) + ["-boot", "order=d", "-cdrom", str(UEFI)]
     if disabled:
         command += ["-fw_cfg", "name=opt/veyos/smp-mode,string=off"]
     if gpu:

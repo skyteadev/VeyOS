@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Abrupt QEMU stop after durable journal commit; disposable image only."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 import hashlib
 import importlib.util
 import json
@@ -18,7 +22,6 @@ SERIAL = OUT / f"abrupt-crash-{RUN_ID}-serial.log"
 QEMU_LOG = OUT / f"abrupt-crash-{RUN_ID}-qemu.log"
 SOCK = OUT / f"abrupt-crash-{RUN_ID}.sock"
 REPLAY_SERIAL = OUT / f"abrupt-replay-{RUN_ID}-serial.log"
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
 ISO = OUT / "media/veyos-uefi.iso"
 BIOS = OUT / "media/veyos-bios.img"
 FIXTURE = ROOT / "userland/compat_test/compat-test"
@@ -67,7 +70,7 @@ def qemu_args(firmware, serial, sock):
             f"name=opt/veyos/compat.elf,file={FIXTURE}", "-no-reboot", "-no-shutdown"]
     if firmware == "BIOS":
         return args + ["-drive", f"format=raw,file={BIOS},index=0,media=disk,snapshot=on"]
-    return args + ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(ISO)]
+    return args + firmware_args(firmware) + ["-boot", "order=d", "-cdrom", str(ISO)]
 
 
 SERIAL.write_bytes(b"")

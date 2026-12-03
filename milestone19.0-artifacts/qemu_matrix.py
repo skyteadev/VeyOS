@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bounded BIOS/UEFI 1/2/4-vCPU M19 startup and shell tests."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 from pathlib import Path
 import json
 import socket
@@ -8,7 +12,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "milestone19.0-artifacts"
-OVMF = "/usr/share/edk2/x64/OVMF.4m.fd"
 BIOS_IMAGE = OUT / "veyos-bios.img"
 UEFI_ISO = OUT / "veyos-uefi.iso"
 
@@ -85,7 +88,7 @@ def run_case(firmware: str, vcpus: int, reset_test: bool = False) -> dict:
     if firmware == "bios":
         command += ["-drive", f"format=raw,file={BIOS_IMAGE},snapshot=on"]
     else:
-        command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(UEFI_ISO)]
+        command += firmware_args(name) + ["-boot", "order=d", "-cdrom", str(UEFI_ISO)]
 
     row = {"name": name, "firmware": firmware, "vcpus": vcpus,
            "command": command, "serial_log": str(serial.relative_to(ROOT)),

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bounded BIOS/UEFI 1/2/4-vCPU boot checks under explicitly named accelerators."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 from pathlib import Path
 import json
 import re
@@ -11,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "milestone19.2-a1-artifacts" / "uefi-loader-fix"
 MEDIA = ROOT / "milestone19.2-a1-artifacts" / "media"
 SERIAL = ART / "serial"
-OVMF = os.environ.get("OVMF", "/usr/share/edk2/x64/OVMF.4m.fd")
 QEMU = "qemu-system-x86_64"
 
 def main():
@@ -38,7 +41,7 @@ def main():
                 if firmware == "bios":
                     command += ["-drive", f"format=raw,file={MEDIA / 'veyos-bios.img'},snapshot=on"]
                 else:
-                    command += ["-bios", OVMF, "-boot", "order=d", "-cdrom", str(MEDIA / "veyos-uefi.iso")]
+                    command += firmware_args(tag) + ["-boot", "order=d", "-cdrom", str(MEDIA / "veyos-uefi.iso")]
                 row = {"name": tag, "firmware": firmware, "accelerator": accel,
                        "vcpus": cpu_count, "cpu_model": "QEMU default", "command": command,
                        "serial_log": str(serial.relative_to(ROOT)), "status": "FAIL"}
@@ -75,7 +78,10 @@ def main():
                 cases.append(row)
                 print(f"{tag}: {row['status']}", flush=True)
     result = {"qemu_version": subprocess.check_output([QEMU, "--version"], text=True).splitlines()[0],
-              "ovmf": OVMF, "cases": cases,
+              "ovmf": {"mode": "pflash" if os.environ.get("OVMF_CODE") else "combined",
+                       "code": os.environ.get("OVMF_CODE"),
+                       "vars_template": os.environ.get("OVMF_VARS"),
+                       "combined": os.environ.get("OVMF")}, "cases": cases,
               "summary": {"pass": sum(c["status"] == "PASS" for c in cases),
                           "fail": sum(c["status"] == "FAIL" for c in cases), "skip": 0}}
     (ART / "boot-matrix.json").write_text(json.dumps(result, indent=2) + "\n")

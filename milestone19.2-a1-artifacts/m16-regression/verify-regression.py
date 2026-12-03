@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bounded QMP boot/input/reboot test; only writes its own disposable image."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 import subprocess,socket,json,time,pathlib,hashlib,sys,re,os
 root=pathlib.Path.cwd(); out=root/'milestone19.2-a1-artifacts/m16-regression'
 out.mkdir(parents=True, exist_ok=True)
@@ -23,7 +27,7 @@ for name in names:
  log.write_bytes(b'')
  args=['qemu-system-x86_64','-accel',qemu_accel,'-m','128M','-display','none','-serial',f'file:{log}','-qmp',f'unix:{sock},server=on,wait=off','-no-reboot','-no-shutdown','-d','guest_errors','-D',str(out/(name+'-debug.log'))]
  if name.startswith('bios'):args+=['-drive','format=raw,file=milestone19.2-a1-artifacts/media/veyos-bios.img,index=0,media=disk,snapshot=on']
- else:args+=['-bios','/usr/share/edk2/x64/OVMF.4m.fd','-boot','order=d','-cdrom','milestone19.2-a1-artifacts/media/veyos-uefi.iso']
+ else:args+=firmware_args(name)+['-boot','order=d','-cdrom','milestone19.2-a1-artifacts/media/veyos-uefi.iso']
  if name.endswith('-max'):args+=['-cpu','max']
  nofile='nofile' in name
  fixture='compat-native' if 'native' in name else 'compat-test'

@@ -126,12 +126,10 @@ run-sata: $(OS_IMG) $(TEST_DISK)
 		-device ide-hd,drive=sata0,bus=ahci.0 \
 		-m 128M -monitor stdio
 
-# ---- Run ISO in QEMU with UEFI (OVMF) ----
-OVMF ?= /usr/share/edk2/x64/OVMF.4m.fd
+# ---- Run ISO in QEMU with UEFI (combined OVMF or split CODE/VARS) ----
 run-uefi: iso
 	@echo "[QEMU] Launching VeyOS ISO with UEFI (OVMF)..."
-	$(QEMU) \
-		-bios $(OVMF) \
+	python3 tools/ci/qemu_uefi.py --label run-uefi -- $(QEMU) \
 		-boot order=d \
 		-cdrom $(ISO) \
 		-m 128M \
@@ -140,8 +138,7 @@ run-uefi: iso
 # ---- Run ISO in QEMU with UEFI and AHCI SATA Disk ----
 run-uefi-sata: iso $(TEST_DISK)
 	@echo "[QEMU] Launching VeyOS ISO with UEFI and AHCI SATA..."
-	$(QEMU) \
-		-bios $(OVMF) \
+	python3 tools/ci/qemu_uefi.py --label run-uefi-sata -- $(QEMU) \
 		-boot order=d \
 		-cdrom $(ISO) \
 		-device ich9-ahci,id=ahci \
@@ -159,7 +156,7 @@ run-g1-bios: $(OS_IMG)
 run-g1-uefi: kernel uefi drivers
 	@bash graphics-g1-artifacts/build-iso.sh
 	@echo "[QEMU] UEFI with modern VirtIO-GPU 2D..."
-	$(QEMU) -bios $(OVMF) -cdrom graphics-g1-artifacts/iso/veyos.iso \
+	python3 tools/ci/qemu_uefi.py --label run-g1-uefi -- $(QEMU) -boot order=d -cdrom graphics-g1-artifacts/iso/veyos.iso \
 		-device virtio-gpu-pci,disable-legacy=on,xres=1280,yres=720 -m 128M -monitor stdio
 
 g1-qemu-test: all uefi drivers

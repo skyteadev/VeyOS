@@ -7,32 +7,33 @@ sudo apt-get install --no-install-recommends -y \
   ovmf python3 python3-pip qemu-system-x86 qemu-utils xorriso
 
 TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OVMF="$(python3 "$TOOL_DIR/resolve_ovmf.py")"
-ovmf_compat=/usr/share/edk2/x64/OVMF.4m.fd
-if [[ ! -e "$ovmf_compat" && ! -L "$ovmf_compat" ]]; then
-  sudo install -d /usr/share/edk2/x64
-  sudo ln -s "$OVMF" "$ovmf_compat"
+OVMF_INFO="$(python3 "$TOOL_DIR/resolve_ovmf.py")"
+OVMF_MODE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])' <<<"$OVMF_INFO")"
+if [[ "$OVMF_MODE" == "bios" ]]; then
+  OVMF="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["firmware"])' <<<"$OVMF_INFO")"
+  export OVMF
+  echo "QEMU UEFI firmware: combined image $OVMF ($(stat -c '%s bytes' "$OVMF"))"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then echo "OVMF=$OVMF" >> "$GITHUB_ENV"; fi
+else
+  OVMF_CODE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["code"])' <<<"$OVMF_INFO")"
+  OVMF_VARS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["vars_template"])' <<<"$OVMF_INFO")"
+  export OVMF_CODE OVMF_VARS
+  echo "QEMU UEFI firmware: pflash CODE=$OVMF_CODE VARS-template=$OVMF_VARS"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    echo "OVMF_CODE=$OVMF_CODE" >> "$GITHUB_ENV"
+    echo "OVMF_VARS=$OVMF_VARS" >> "$GITHUB_ENV"
+  fi
 fi
-if [[ ! -f "$ovmf_compat" || ! -r "$ovmf_compat" ]]; then
-  echo "The repository's OVMF path is occupied by an invalid file; refusing to replace it: $ovmf_compat" >&2
-  ls -ld "$ovmf_compat" >&2 || true
-  exit 1
-fi
-OVMF="$ovmf_compat"
-export OVMF
-echo "QEMU UEFI firmware: $(readlink -f "$OVMF") ($(stat -c '%s bytes' "$OVMF"))"
-if [[ -n "${GITHUB_ENV:-}" ]]; then echo "OVMF=$OVMF" >> "$GITHUB_ENV"; fi
 
-# The Ubuntu package exposes CODE and VARS separately. Resolve and validate a
-# combined image in a temporary path instead of trusting a similarly named
-# firmware stub or changing package-owned files.
-python3 - "$OVMF" <<'PY'
-import subprocess
+# Validate the same split/combined firmware form the test commands will use.
+python3 - "$TOOL_DIR" <<'PY'
 import sys
+import subprocess
+sys.path.insert(0, sys.argv[1])
+from qemu_uefi import firmware_args
 
-firmware = sys.argv[1]
 command = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg",
-           "-bios", firmware, "-nodefaults", "-display", "none",
+           *firmware_args("firmware-probe"), "-nodefaults", "-display", "none",
            "-serial", "none", "-monitor", "none", "-S"]
 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 try:
@@ -44,7 +45,7 @@ except subprocess.TimeoutExpired:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=2)
-    print(f"Validated QEMU TCG firmware load: {firmware}")
+    print("Validated QEMU TCG UEFI firmware load with configured flash layout")
 else:
     stderr = process.stderr.read().decode(errors="replace")
     if code != 0:

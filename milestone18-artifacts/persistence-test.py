@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Bidirectional BIOS/UEFI VDFS v2 persistence on fresh QEMU images only."""
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "tools", "ci"))
+from qemu_uefi import firmware_args
 import hashlib
 import importlib.util
 import json
@@ -16,7 +20,6 @@ TOKEN = OUT / "disposable-token"
 FIXTURE = ROOT / "userland/compat_test/compat-test"
 ISO = OUT / "iso/veyos.iso"
 BIOS = ROOT / "build/veyos.img"
-OVMF = pathlib.Path("/usr/share/edk2/x64/OVMF.4m.fd")
 RUN_ID = os.environ.get("M18_RUN_ID", "")
 
 import sys
@@ -61,7 +64,7 @@ def boot(name, firmware, disk, expected_marker):
             f"name=opt/veyos/m16-disposable,file={TOKEN}", "-fw_cfg",
             f"name=opt/veyos/compat.elf,file={FIXTURE}", "-no-reboot", "-no-shutdown"]
     if firmware == "UEFI":
-        args += ["-bios", str(OVMF), "-boot", "order=d", "-cdrom", str(ISO)]
+        args += firmware_args(name) + ["-boot", "order=d", "-cdrom", str(ISO)]
     else:
         args += ["-drive", f"format=raw,file={BIOS},index=0,media=disk,snapshot=on"]
     with qemu_log.open("w") as stderr:
